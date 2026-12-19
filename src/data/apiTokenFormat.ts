@@ -8,7 +8,7 @@
  * next request.
  */
 
-export type ApiScope = 'costs' | 'tasks' | 'diary' | 'notes' | 'contacts' | 'read';
+export type ApiScope = 'costs' | 'tasks' | 'diary' | 'notes' | 'contacts' | 'read' | 'model';
 
 /** the rights a token can carry, in the order the settings list them */
 export const API_SCOPES: readonly { id: ApiScope; label: string }[] = [
@@ -17,7 +17,8 @@ export const API_SCOPES: readonly { id: ApiScope; label: string }[] = [
   { id: 'diary', label: 'Ins Tagebuch schreiben' },
   { id: 'notes', label: 'Notizen anlegen' },
   { id: 'contacts', label: 'Kontakte und Gespräche festhalten' },
-  { id: 'read', label: 'Einträge lesen' },
+  { id: 'read', label: 'Einträge und Hausmodell lesen' },
+  { id: 'model', label: 'Hausmodell vorschlagen' },
 ];
 
 /** document id below `meta` */

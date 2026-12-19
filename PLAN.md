@@ -206,6 +206,7 @@ interface Cost {
   receiptPhotoIds: string[]; // photos/* mit kind='receipt' (Bilder ODER PDFs)
   extraction?: { engine: 'mlkit'|'claude'|'gemini'|'none'; rawText?: string; confidence?: number; at: string };
   notes?: string;
+  marks?: string[];          // Kennungen aus meta/options.costMarks (KfW …); fehlt bei den meisten
 }
 ```
 
@@ -262,7 +263,7 @@ Seed (im Repo unter `src/data/seed/`, beim ersten App-Start eines eingeloggten N
 ```
 - **Kennung = Slug des Namens bei der Anlage** (`slugify`: klein, ä→ae, ß→ss, sonst `-`; Kollision `-2`, `-3`). Danach ändert sie sich nie, auch wenn der Eintrag umbenannt wird.
 - **Feste Sets** (die App rechnet mit ihnen): `taskStatus` (offen, in-arbeit, wartet-auf, erledigt), `phaseStatus` (geplant, in-arbeit, abgeschlossen, blockiert), `priority` (hoch, mittel, niedrig – Aufgaben und Gewerke), `paymentStatus` (offen, bezahlt, erstattet). Nur umbenennen und sortieren. Logik vergleicht ausschließlich über die Helfer und Konstanten in `src/data/options.ts` (`isTaskDone`, `isPhaseActive`, `isHighPriority`, `isPaid`, `hasAssignee`, `TASK_DONE` …), nie gegen Text.
-- **Freie Sets**: `people` (auch „Zuständig“), `weather`, `costCategories`, `taskAreas`, `contactRoles`, `paymentMethods`, `payers`, `contactChannels`, `tradeStatus`, `contactStatus`. Hinzufügen, umbenennen, sortieren, ausblenden (`archived`) statt löschen.
+- **Freie Sets**: `people` (auch „Zuständig“), `weather`, `costCategories`, `taskAreas`, `contactRoles`, `paymentMethods`, `payers`, `contactChannels`, `tradeStatus`, `contactStatus`, `documentTypes`, `costMarks`. Hinzufügen, umbenennen, sortieren, ausblenden (`archived`) statt löschen.
 - **Eigene Objekte** (Räume, Gewerke, Phasen, Kontakte) sind über ihre Dokument-id verknüpft; Löschen heißt dort ebenfalls ausblenden, endgültig nur ohne Verwendung.
 - **Lesen nur über die id**: `labelOf(entries, id)` zeigt den Namen (bei unbekannter id die id selbst), Gruppieren, Zählen und Filtern geschieht über die gespeicherte id. Ausgeblendete oder unbekannte gespeicherte Werte bleiben in den Auswahlfeldern sichtbar.
 - **Namen zu Kennung** (`findOptionByName`: Name oder dessen Slug) gibt es nur dort, wo ein Mensch oder eine Engine einen Namen liefert: das Beleg-Auslesen (Kategorie aus Text) und die Prüfung auf Duplikate beim Hinzufügen.
@@ -326,7 +327,7 @@ Geschoss, Maß 0, gelöschtes Modell), lässt `parseFurnitureDoc` Stück für St
 { tokens: { [id]: { name: string            // zum Wiedererkennen, z. B. "Claude-App"
                     hash: string            // SHA-256 des Tokens, hex – das Token selbst steht nirgends
                     hint: string            // "reno_AbCd…", die ersten Zeichen für die Liste
-                    scopes: ('costs'|'tasks'|'diary'|'notes'|'contacts'|'read')[]
+                    scopes: ('costs'|'tasks'|'diary'|'notes'|'contacts'|'read'|'model')[]
                     createdAt: string       // ISO UTC
                     createdBy: string       // E-Mail des Besitzers, klein
                     expiresAt?: string      // ISO UTC, fehlt = unbegrenzt
@@ -341,11 +342,53 @@ prüft Hash, Ablauf, Besitzer in `ALLOWED_EMAILS` und das Recht der Sammlung. Er
 vermerkt `createdVia: 'api:<id>'`; nur solche Einträge darf die API ganz ändern und löschen, Einträge aus der App
 nur in einer kurzen Liste von Feldern (`foreign` in den Feldregeln `SPECS` des Workers) und per `appendText`.
 Anlegen und Ändern laufen durch dieselben Feldregeln. Räume nur über die Planung (`meta/model-soll`, Feld `rooms`),
-gespeichert wird die Planungs-id. Dazu Kontakte und Gespräche (`contactLogs`), Kostenauswertung wie
+gespeichert wird die Planungs-id. Aufgaben nehmen `reminderAt` (JJJJ-MM-TTThh:mm, Berlin), auch an App-Aufgaben;
+gestellt wird die Erinnerung wie jede andere vom Telefon, sobald es die Aufgabe sieht. Dazu Kontakte und Gespräche (`contactLogs`), Kostenauswertung wie
 `costAggregation.ts` und eine Suche über alle Sammlungen. Ein Tagebucheintrag für einen
 Tag, der schon einen hat, wird angehängt (5.1: „Eintrag für heute“ ist ein Singleton). Der Worker trägt eine Kopie
 der Startwerte der Auswahllisten; `src/data/__tests__/apiWorker.test.ts` hält sie gleich mit `options.ts`.
 Map-Einträge wie in 5.13, keine neue Regel nötig.
+
+**Hausmodell über die API** (0.93.0): `GET /api/v1/model/<variante>` (Recht `read`, MCP `get_model`) gibt die
+Hausdatei aus `meta/model-<variante>` mit Version und Notiz, ohne Szene. Hochladen (`PUT …/model/<variante>/proposal`,
+Recht `model`, MCP `propose_model`) **veröffentlicht nicht**, sondern legt einen Vorschlag ab:
+```ts
+// meta/model-vorschlag-<variante>, je Variante höchstens einer; ein neuer ersetzt den alten
+{ variant, source: string /* Hausdatei als Text */, note, basedOn /* version der Datei */,
+  baseVersion /* damals veröffentlicht */, proposedBy /* Token-Name */, proposedAt, createdVia: 'api:<id>' }
+```
+Der Worker prüft nur JSON, `format`, `variant` und Größe. Die App zeigt den Vorschlag unter Einstellungen →
+3D-Modelle; „Vorschlag prüfen“ läuft durch denselben Weg wie „Modell importieren“ (`prepareModelImport`: Prüfung,
+Änderungsliste, 3D-Vorschau, Version = höchste bekannte + 1), die Notiz des Vorschlags wird zur Notiz der Datei.
+Veröffentlichen löscht den Vorschlag. So bleibt ein Builder (`src/modules/modelBuild`), und kein Token kann allen
+Geräten ein Modell schicken, das niemand gesehen hat.
+
+### 5.15 `documents` – Dokumentespeicher
+```ts
+interface ProjectDocument {
+  id: string;
+  title: string;             // Vorgabe: Dateiname ohne Endung
+  docType: string;           // Kennung aus meta/options.documentTypes (Angebot, Berechnung/Nachweis, Lieferschein, …)
+  date: string;              // Datum auf dem Dokument, nicht das Hochladen
+  vendor?: string;           // von wem: Firma, Händler, Planer (frei, Vorschläge aus Kontakten und Kosten)
+  amount?: number;           // brutto, z. B. Angebotssumme
+  tradeId?: string; roomIds: string[]; notes?: string;
+  storagePath: string;       // documents/{id}.(pdf|jpg)
+  thumbPath?: string;        // documents/{id}_thumb.jpg, nur bei Bildern
+  contentType: string; bytes: number; originalName?: string;
+  uploadState: 'pending'|'uploaded'|'failed';
+}
+```
+Eine Datei je Dokument, nur PDF und Bild (bis 30 MB; Bilder wie Belege auf 2000 px). Datei und Datensatz gehen
+den Weg der Fotos: Datensatz sofort in die Firestore-Warteschlange, Bytes über die Outbox nach R2. Löschen mit
+„Rückgängig“; die Datei selbst wird erst nach 30 s entfernt, damit der Weg zurück eine öffnbare Datei findet.
+**Eigene Sammlung, braucht eine Regel** (`match /documents/{doc}`) – fehlt sie in der Konsole, sagt der
+Bildschirm das mit der Zeile zum Einfügen.
+
+**Lieferscheine** (Plan aus einem anderen Chat, noch nicht umgesetzt) gehören hierher statt als
+`kind:'delivery'` in `photos`: ein Lieferschein ist ein Dokument der Art `lieferschein`, „offen“ heißt ohne
+`costId`. Dafür kämen `costId?`, `docNumber?` und `items?` an `ProjectDocument`; Zuordnen und Prüfen im
+Kosten-Editor wie dort geplant.
 
 ---
 
@@ -372,9 +415,11 @@ Deploy mit `firebase deploy --only firestore,storage` (Service-Account: `GOOGLE_
 
 ## 7. Offline- und Sync-Architektur
 
+0. **Der Start wartet nie aufs Netz.** Die App zeigt sofort, was auf dem Gerät liegt – gleich ob kein, schlechtes oder gutes Netz. Firebase Auth fragt beim Wiederherstellen der gespeicherten Anmeldung sonst erst den Server (`accounts:lookup`), und Firestore wartet samt Cache darauf; bei schlechtem Empfang hing die App so 24 s auf „Wird geladen…“. `src/firebase/startupAuth.ts` lässt genau diese eine Anfrage während des Wiederherstellens sofort als „offline“ scheitern, Firebase nimmt den gespeicherten Benutzer. Ob das Konto noch gilt, zeigt die nächste Token-Erneuerung im Hintergrund. Neue Start-Schritte dürfen das Zeichnen nie vom Netz abhängig machen; Netz nur danach, im Hintergrund.
 1. **Firestore** mit `initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager(), cacheSizeBytes: CACHE_SIZE_UNLIMITED }) })`. Alle Reads über `onSnapshot` (Listener liefern Cache sofort, dann Server). Alle Writes gehen lokal durch und werden von Firestore selbst nachsynchronisiert – **keine eigene Sync-Logik für Dokumente**.
 2. **Dateien (Fotos, Belege, Pläne-Upload)** können Firebase Storage offline **nicht** in die Warteschlange stellen → eigene **Outbox** in IndexedDB (`idb`, Store `outbox`: `{id, storagePath, blob, contentType, docRef:{collection,id,field}, attempts, createdAt}`).
    - Beim Anlegen: Foto verkleinern → Blob in Outbox → Firestore-Dokument sofort mit `uploadState:'pending'` schreiben → UI zeigt Bild aus der lokalen Blob-URL.
+   - **Die Datei kommt in die Outbox, bevor auf die Bestätigung des Dokuments gewartet wird** (Belege warten bis zu 10 s). Umgekehrt ging bei einer in diesen Sekunden geschlossenen App das Bild verloren: Vorschaubild oben, Datei nie eingereiht, auf allen anderen Geräten für immer „ausstehend“. Ein Gerät, das die Datei nicht selbst in der Warteschlange hat, zeigt „Wartet auf anderes Gerät“ (ohne Rädchen) und in der Großansicht das Vorschaubild. Die Warteschlange schreibt ins Geräteprotokoll (Bereich `upload`).
    - `outbox.process()` läuft bei App-Start, bei `online`-Event, beim Sichtbarwerden der App und alle 60 s wenn online: sequentiell hochladen (`uploadBytes`), dann Dokument `uploadState:'uploaded'` setzen, Blob aus Outbox löschen, Blob zusätzlich in den `fileCache` (Cache API) legen, damit er ohne erneuten Download sichtbar bleibt. Fehler → `attempts++`, exponentielles Backoff, nach 10 Versuchen sichtbarer Fehlerstatus (nicht verwerfen).
    - **Nichts darin darf unbegrenzt warten.** Der Upload hat ein Zeitlimit (90 s, `AbortController`); auf die Bestätigung des Firestore-Schreibens wird **nicht** gewartet, sondern nur kurz (10 s) darauf, dass es *scheitert* – Firestore hat seine eigene dauerhafte Warteschlange. Ein Lauf, der länger als 5 Minuten hängt, gilt als verloren, der nächste darf starten. Sonst genügt eine hängende Verbindung, damit die Anzeige dauerhaft „1 wird geladen“ zeigt, obwohl die Datei längst oben liegt, und auch „Jetzt versuchen“ nichts mehr tut.
    - Ein Job, dessen Dokument gelöscht wurde, wird verworfen statt ewig wiederholt (er lädt sonst die gelöschte Datei wieder hoch); `deletePhoto` räumt die Jobs eines Fotos gleich mit weg. Die testbare Entscheidungslogik steht in `src/offline/outboxRules.ts`.
@@ -420,7 +465,7 @@ Deploy mit `firebase deploy --only firestore,storage` (Service-Account: `GOOGLE_
   - Versteckte Gesten erklärt einmal ein Hinweis (`components/Hint.tsx`, gemerkt in `lib/hints.ts`).
   - Symbole kommen aus einem Satz (`components/Icon.tsx`), keine Emojis außer dem Wetter.
 - **Sheets werden per Portal an `document.body` gehängt.** `backdrop-blur` (wie `filter` und `transform`) macht ein Element zum Bezugsrahmen für `position: fixed` darin – TopBar und Bottom-Navigation haben es. Ein Sheet, das im Baum darunter steht, misst sich sonst an einer 56 px hohen Kopfzeile und erscheint am Telefon verschoben und unlesbar.
-- Routen (HashRouter): `/`, `/tagebuch`, `/tagebuch/neu?date=YYYY-MM-DD`, `/tagebuch/:id`, `/tagebuch/:id/bearbeiten`, `/3d?variant=ist|soll&room=<id>`, `/plaene`, `/plaene/:id`, `/kosten`, `/kosten/neu`, `/kosten/:id`, `/aufgaben`, `/aufgaben/:id`, `/kontakte`, `/kontakte/:id`, `/gespraeche` (alle Gesprächsprotokolle über alle Kontakte, Reiter im Bereich Kontakte), `/notizen`, `/fotos`, `/belege`, `/einstellungen/startseite`, `/einstellungen/voreinstellungen`, `/suche?q=<text>&typ=<art>`, `/einstellungen`, `/login`.
+- Routen (HashRouter): `/`, `/tagebuch`, `/tagebuch/neu?date=YYYY-MM-DD`, `/tagebuch/:id`, `/tagebuch/:id/bearbeiten`, `/3d?variant=ist|soll&room=<id>`, `/plaene`, `/plaene/:id`, `/kosten`, `/kosten/neu`, `/kosten/:id`, `/aufgaben`, `/aufgaben/:id`, `/kontakte`, `/kontakte/:id`, `/gespraeche` (alle Gesprächsprotokolle über alle Kontakte, Reiter im Bereich Kontakte), `/notizen`, `/fotos`, `/belege`, `/dokumente`, `/dokumente/:id`, `/einstellungen/startseite`, `/einstellungen/voreinstellungen`, `/suche?q=<text>&typ=<art>`, `/einstellungen`, `/login`.
 - Filter und Sprungziele in der Adresse: `/tagebuch?raum=<id>`, `?phase=<id>` und `?maengel=1` (Chip „Mängel“ unter der Suche), `/kosten?raum=<id>`, `?kategorie=<name>` und `?gewerk=<id>`, `/aufgaben?raum=<id>` und `?aufgabe=<id>` (öffnet das Sheet), `/kontakte?kontakt=<id>` (öffnet das Sheet), `/gespraeche?eintrag=<id>` (öffnet den Gesprächseintrag), `/fotos?raum=<id>` und `?art=photo|receipt`, `?neu=1` bei Aufgaben, Notizen und Gesprächen (öffnet ein neues Sheet, mit `?raum=` schon zugeordnet), `/tagebuch/neu?fotos=heute` (öffnet die Tagesauswahl der Galerie), `/kosten?ansicht=uebersicht`. Die Suche verlinkt darüber; das Sheet schließt den Parameter wieder weg.
 - Unauthentifiziert → `/login` (E-Mail + Passwort, "Angemeldet bleiben" ist Standard über Firebase-Persistenz). Nach Login bleibt die Session auch offline gültig (Firebase Auth persistiert Token).
 - Theme: dunkel wie der 3D-Viewer (`--bg #1d2126`, `--panel #2a3038`, `--ink #e8e4da`, `--muted #9aa3ad`, `--accent #c9a86a`), `theme-color` im Manifest identisch. Touch-Ziele ≥ 44 px. Safe-Area-Insets beachten (`viewport-fit=cover`).
@@ -429,7 +474,7 @@ Deploy mit `firebase deploy --only firestore,storage` (Service-Account: `GOOGLE_
 ### 8.1 Start (Dashboard)
 - Hero: Nordansicht-Foto (`public/img/nordansicht.jpg`) mit Overlay-Titel "Schlesierstraße 31" und aktueller Phase (aus `phases` mit Status "In Arbeit"). Die Phase bleibt nur eine dezente Zeile im Bild, ist aber antippbar: ein kleines Sheet setzt genau eine Phase auf "In Arbeit", schließt bisher laufende Phasen ab und hält damit die automatische Phase für neue Tagebuch-Einträge und Aufgaben aktuell. Keine eigene Phasen-Karte auf dem Startscreen.
 - Karte "Heute": wenn kein Eintrag für heute → großer Button "Tagebuch-Eintrag für heute anlegen"; sonst Vorschau des Eintrags + "Bearbeiten". In der App darunter „n Fotos von heute übernehmen“ (Tagesgalerie, `?fotos=heute`). Mehrere Einträge am Tag sind gewollt (`modules/diary/entriesOfDay.ts`).
-- „Dringend“: offene Aufgaben mit Haken direkt auf der Startseite, danach „Rückgängig“.
+- „Dringend“: offene Aufgaben mit hoher Priorität oder fällig bis heute, mit Haken direkt auf der Startseite, danach „Rückgängig“. Jede Zeile sagt klein, warum sie dort steht: Marke „Hoch“, Fälligkeit „heute“ (Gold) bzw. „überfällig“ (Rot).
 - Schnellzugriff: bis zu 6 Kacheln, Auswahl und Reihenfolge je Gerät (`lib/shortcuts.ts`), Standard Beleg, Notizen, Aufgaben. Blöcke und Schnellzugriff stellt die Unterseite Einstellungen → Startseite ein.
 - Letzte 3 Tagebucheinträge (Datum, Titel, erstes Thumbnail).
 - Offene Aufgaben (fällig ≤ 7 Tage oder Priorität Hoch), max. 5.
@@ -499,13 +544,33 @@ Der Viewer aus `viewer_template.html` wird **funktionsgleich** nach React/TypeSc
 - Upload: Datei (PDF/PNG/JPG, max. 30 MB), Titel, Geschoss, Variante, Notiz → Outbox → Storage `plans/{id}.ext`. Kamera-Aufnahme (Plan abfotografieren) ebenfalls möglich.
 - Schalter "Offline verfügbar" pro Upload (Abschnitt 7.4). Gebündelte SVGs immer offline.
 - SVG-Generierung: `tools/model/build_plans_svg.py` (Abschnitt 9.3).
+- **Als PDF** (0.92.0): Knopf „PDF“ in der Kopfzeile eines generierten Plans, Sheet mit Papierformat A4/A3/A2/A1
+  (gemerkt im localStorage). `modules/plans/planPdf.ts` schreibt das PDF selbst, ohne Bibliothek: es liest
+  genau die Elemente, die `plansSvg.ts` schreibt (rect, line, path mit M/l/z, text mit rotate und textLength),
+  und zeichnet sie als Vektoren mit den PDF-Grundschriften Helvetica/Helvetica-Bold (WinAnsi, nichts
+  eingebettet). Farben und Größen stehen dort ein zweites Mal (`SHAPE_STYLES`, `TEXT_STYLES`); **eine neue
+  Klasse in `plansSvg.ts` muss dort nachgetragen werden**, der Test prüft das an den Referenz-SVGs. Maßstab ist
+  der größte übliche (1:20 … 1:1000), bei dem das ganze Blatt passt, Hoch- oder Querformat nach dem größeren
+  Maßstab; ein Geschoss kommt auf A4/A3 in 1:100, auf A2 in 1:50. Unter der Zeichnung steht „Maßstab 1:100 · A4 ·
+  erstellt am …“. Übergabe wie beim Modell-Export (`platform/shareFile.ts`): Download im Browser, Teilen-Menü
+  in der App. Hochgeladene Pläne sind schon Dateien und haben den Knopf nicht; Möbel kennt das PDF noch nicht.
 
 ### 8.5 Kosten
 - **Liste**: absteigend nach Datum; Zeile: Datum, Händler, Beschreibung, Betrag brutto, Kategorie-Chip, Status-Punkt, Beleg-Icon. Summenleiste oben (Gesamt, gefiltert). Filter: Zeitraum (Monat/Jahr/frei), Kategorie, Gewerk, Raum, Status, bezahlt von. Suchfeld.
-- **Übersicht** (Tab): Summe gesamt; Balken nach Kategorie; Balken nach Monat; Tabelle Kategorie × Summe; optional Vergleich mit Gewerk-Budget (`trades.budgetPlanned` vs. Summe der Kosten mit `tradeId`). Export CSV (Semikolon, `de-DE`-Zahlen) über Web Share / Download.
+- **Kennzeichen** (`marks`, Set `costMarks`, Start nur „KfW“ = für die Förderung anrechenbar; weitere über die
+  Voreinstellungen „Förderung“): im Editor als Feld „Förderung“ unter „Weitere Angaben“, in der
+  Zeile als kleine Marke. Die Filter-Chips über der Liste (`?kennzeichen=<id>`) erscheinen erst, wenn eine
+  Rechnung das Kennzeichen trägt – wer es nie benutzt, sieht nichts davon. Gilt für Liste und Übersicht;
+  „Filter aufheben“ lässt es stehen, es hat seinen eigenen Schalter.
+- **Export** (Knopf „Export“, Browser und App): genau die gefilterte Liste als ZIP für Bank oder Steuer –
+  `Rechnungen.csv` (älteste zuerst, laufende Nummer, Netto/MwSt/Brutto, Kennzeichen, Summenzeile; Netto- und
+  MwSt-Summe nur, wenn jede Zeile sie hat) und `Belege/<Nr>_<Datum>_<Firma>.<ext>` mit derselben Nummer,
+  das Original, wo eines gesichert ist (`src/data/costExport.ts`). Ohne Belege nur die CSV. In der App über
+  das Teilen-Menü (`handOverFile`).
+- **Übersicht** (Tab): Summe gesamt; Balken nach Kategorie; Balken nach Monat; Tabelle Kategorie × Summe; optional Vergleich mit Gewerk-Budget (`trades.budgetPlanned` vs. Summe der Kosten mit `tradeId`).
 - **Editor**:
   - Oben **Beleg-Bereich**: Buttons "Foto aufnehmen", "Aus Galerie", "Datei (PDF)". Sobald ein Beleg hinzugefügt wurde und die Felder noch leer sind → automatisch `platform/ocr.extract(file)` starten – gleich nach der Duplikatprüfung, parallel zum Verkleinern und Speichern, nicht erst danach (Spinner "Beleg wird gelesen…"), Ergebnis in die Felder vorbefüllen, jedes vorbefüllte Feld mit dezentem Marker "automatisch erkannt" (Tippen entfernt Marker); nichts wird ohne Speichern übernommen. Button "Erneut auslesen" und Engine-Anzeige ("ML Kit" / "Claude" / "nicht verfügbar – Felder manuell ausfüllen").
-  - Felder: Datum, Händler, Beschreibung, Betrag brutto (numerisches Tastatur-Feld, Komma erlaubt), MwSt-Satz (19/7/0) → Netto/MwSt automatisch, Kategorie (Chips + Select), Gewerk, Räume, Status, bezahlt von, Zahlungsart, Rechnungsnummer, Notizen.
+  - Felder: Datum, Händler, Beschreibung, Betrag brutto (numerisches Tastatur-Feld, Komma erlaubt), MwSt-Satz (19/7/0) → Netto/MwSt automatisch, Kategorie (Chips + Select), Kennzeichen, Gewerk, Räume, Status, bezahlt von, Zahlungsart, Rechnungsnummer, Notizen.
   - Nach dem Auslesen stehen Datum, Betrag, Händler und Kategorie oben in einer **Prüfkarte** („Bitte prüfen“, größere Felder, Marke „erkannt“) mit **„Passt – speichern“**; MwSt, Status, Zahlungsart, Gewerk, Räume, Nummer und Notizen unter „Weitere Angaben“.
   - Mehrere Belege pro Kosteneintrag möglich (Vorder-/Rückseite).
 - Belege werden wie Fotos verkleinert (max. 2000 px, damit Text lesbar bleibt), PDFs unverändert gespeichert.
@@ -561,6 +626,18 @@ Der Viewer aus `viewer_template.html` wird **funktionsgleich** nach React/TypeSc
   keine Firestore-Kaskade). Unter `/gespraeche` zeigt so ein verwaister Eintrag "Kontakt gelöscht" statt
   eines Namens; über das "Kontakt"-Feld im Editor lässt er sich einem anderen zuordnen.
 
+### 8.11 Dokumente (`/dokumente`)
+- Eigener Menüpunkt (Symbol Ordner), Kachel im Schnellzugriff und „Dokument“ im Erfassen-Knopf (`?neu=1`, mit
+  `?raum=`). Liste nach Dokumentdatum, neueste zuerst; Suchfeld (Titel, Von, Notizen, Dateiname, Art) und
+  Chips je Art mit Anzahl, nur für Arten mit Dokumenten. Zeile: Vorschaubild bzw. „PDF“, Titel, Art · Von ·
+  Datum, rechts ein Betrag.
+- „Neu“: Sheet „Dokument ablegen“ – Datei wählen, Titel (aus dem Dateinamen), Art (Chips), Datum, Von; unter
+  „Weitere Angaben“ Betrag, Gewerk, Räume, Notizen. Lange drücken: Bearbeiten, Weitergeben, Löschen.
+- Ansicht `/dokumente/:id`: oben Art · Von · Datum · Betrag, Gewerk und Räume, Notizen, Knöpfe Weitergeben
+  (Teilen-Dialog in der App, Download im Browser) und Löschen; darunter die Datei im `PdfViewer` bzw. mit
+  Zoom. Offline aus dem Dateicache, einmal gesehen bleibt sie da.
+- Gefunden in der Suche (Art `document`), im Archiv-Export unter `dokumente/<Art>/<Datum>_<Titel>`.
+
 ### 8.10 Fotos (`/fotos`)
 - Alle Bilder an einem Ort, nach Monaten gruppiert, Raster aus quadratischen Vorschaubildern (3 Spalten am Telefon, 4 bzw. 6 breiter), Tippen öffnet die bestehende `Lightbox` mit Wischen, Original-Nachladen und einem Fuß, der zum Tagebucheintrag bzw. Beleg führt.
 - Die Standardgruppierung ist nach Monat (neuester zuerst); der Umschalter bietet rechts daneben „Nach Phase“ (höchste Phase zuerst, „Ohne Phase“ ganz unten). Fotos erben die Phase ausschließlich über ihren Tagebuch-Eintrag (`entry.phaseId`), nicht über ein eigenes Pflegefeld. Belege werden hier nicht nach Phase gruppiert; die Fotos-Seite zeigt nur `kind:'photo'`.
@@ -573,7 +650,7 @@ Der Viewer aus `viewer_template.html` wird **funktionsgleich** nach React/TypeSc
   Beschreibung, Kategorie, Rechnungsnummer, Notizen und der vom Beleg **gescannte Text** aus
   `extraction.rawText`), Aufgaben, Kontakte (inklusive Rollen und Notizen), die Gesprächsprotokoll-Einträge
   der Kontakte (eigene Art `contactLog`, verlinkt zurück auf den Kontakt), Gewerke,
-  Phasen, Räume des Modells, Pläne und Fotountertitel. Verknüpfungen zählen mit: ein Eintrag wird auch über
+  Phasen, Räume des Modells, Pläne, Dokumente und Fotountertitel. Verknüpfungen zählen mit: ein Eintrag wird auch über
   den Namen seines Raums, seines Gewerks oder seiner Phase gefunden.
 - Mitgesucht wird, was nicht als Text dasteht: Status ("offen", "Beauftragt"), Zuständige, Beträge
   (`89,90` findet `89,90 €`) und Daten in jeder Schreibweise (`13.09`, `13.09.2026`, `September`).
@@ -607,7 +684,7 @@ Der Viewer aus `viewer_template.html` wird **funktionsgleich** nach React/TypeSc
 - Modelle (`ModelSection`): Tabelle Ist/Soll mit aktiver Version, Datum, Kanal und Ladedatum, Standardvariante, "Nach neuem Modell suchen". Darunter `ModelExchange`: "Modell exportieren" (ZIP mit Anleitung, Hausdateien, DXF – im Browser als Download, in der App über den Teilen-Dialog) und "Modell importieren" (Hausdatei oder ZIP → prüfen, bauen, Änderungsbericht, "Im 3D ansehen" als Vorschau, angemeldet "Als vX veröffentlichen"; entfallende Raum-ids müssen bestätigt werden). Der alte Upload einer fertigen Szene steht als "Fertige Szene hochladen (erweitert)" darunter.
 - Voreinstellungen (Untermenü `/einstellungen/voreinstellungen`, Registry `src/data/presets.ts`), gilt für beide Konten:
   - Haus: Räume (Namen in Bestand/Planung, Planungsraum ohne Fläche anlegen) und Zuordnung Bestand → Planung (`roomMap`). Ändert die Hausdatei selbst: Entwurf im localStorage (`useRoomDraft`), angewendet auf die neueste Fassung (`roomEdits.ts`) und veröffentlicht wie ein Import (`prepareModelImport` → `publishImport`, neue Version). Raum-ids bleiben unberührt.
-  - Gruppen: Haus · Bautagebuch (Personen, Wetter) · Projekt (Phasen, Phasenstatus, Gewerke, Gewerkstatus) · Kosten (Kategorien, Zahlungsarten, Bezahlt von, Zahlungsstatus) · Aufgaben (Bereiche, Status, Priorität) · Kontakte (Rollen, Status, Gesprächsarten). Alle Sets nach 5.7.
+  - Gruppen: Haus · Bautagebuch (Personen, Wetter) · Projekt (Phasen, Phasenstatus, Gewerke, Gewerkstatus, Dokumentarten) · Kosten (Kategorien, Zahlungsarten, Bezahlt von, Zahlungsstatus) · Aufgaben (Bereiche, Status, Priorität) · Kontakte (Rollen, Status, Gesprächsarten). Alle Sets nach 5.7.
   - Freie Listen: hinzufügen, umbenennen, sortieren, ausblenden mit Rückgängig, „Wieder anzeigen“, auf Standard zurücksetzen; Verwendungszähler nach Kennung. Feste Sets: nur umbenennen, sortieren, „Standardnamen wiederherstellen“.
   - Phasen und Gewerke: eigene Editoren (Name, Status, Start/Ende bzw. Budget/Angebot, Reihenfolge); Ausblenden statt Löschen (`archived`), endgültig löschen nur ohne Verwendung.
 - Offline: belegter Speicher (StorageManager.estimate), ausstehende Uploads, "Alle Thumbnails jetzt laden", "Cache leeren".

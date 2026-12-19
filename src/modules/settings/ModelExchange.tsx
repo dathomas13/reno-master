@@ -2,11 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   buildExportArchive,
+  discardProposal,
   pendingImports,
+  prepareProposal,
+  publishPrepared,
+  watchModelProposals,
+  type ModelProposal,
   setPendingImports,
   prepareModelImport,
   previewImport,
-  publishImport,
   readImportFiles,
   type PreparedImport,
 } from '@/data/modelExchange';
@@ -17,6 +21,12 @@ import { handOverFile } from '@/platform/shareFile';
 import { ModelChangeList } from './ModelChangeList';
 
 type Built = Extract<ImportResult, { ok: true }>;
+
+function formatWhen(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
 
 /**
  * Export and import of the house model, for editing it outside the app.
@@ -43,6 +53,31 @@ export function ModelExchange({ signedIn }: { signedIn: boolean }) {
     if (location.hash === '#import') section.current?.scrollIntoView({ block: 'start' });
   }, [location.hash]);
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
+  const [proposals, setProposals] = useState<ModelProposal[]>([]);
+
+  useEffect(() => (signedIn ? watchModelProposals(setProposals) : undefined), [signedIn]);
+
+  async function checkProposal(proposal: ModelProposal) {
+    setBusy('import');
+    setMessage(null);
+    setError(null);
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 30));
+      const prepared = await prepareProposal(proposal);
+      setImports((list) => [...list.filter((entry) => entry.proposal !== proposal.variant), prepared]);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Der Vorschlag ließ sich nicht bauen.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function dropProposal(proposal: ModelProposal) {
+    setImports((list) => list.filter((entry) => entry.proposal !== proposal.variant));
+    clearPreview(proposal.variant);
+    discardProposal(proposal.variant).catch((problem: unknown) =>
+      setError(problem instanceof Error ? problem.message : 'Der Vorschlag ließ sich nicht verwerfen.'));
+  }
 
   async function runExport() {
     setBusy('export');
@@ -97,7 +132,7 @@ export function ModelExchange({ signedIn }: { signedIn: boolean }) {
     setMessage(null);
     setError(null);
     try {
-      await publishImport(result);
+      await publishPrepared(item, result);
       setImports((list) => list.filter((entry) => entry !== item));
       setMessage(`${VARIANT_LABEL[result.variant]} v${result.version} veröffentlicht. `
         + 'Die anderen Geräte holen es beim nächsten Sync.');
@@ -120,7 +155,8 @@ export function ModelExchange({ signedIn }: { signedIn: boolean }) {
         „Exportieren“ gibt ein ZIP mit Anleitung, Hausdateien und Grundrissen (DXF). Damit lässt sich
         das Modell in einer anderen KI, einem Editor oder CAD ändern. Zurück kommt die geänderte
         <code> haus-ist.json</code> bzw. <code>haus-soll.json</code> oder das ganze ZIP. Die App prüft
-        sie, baut das Modell und zeigt die Änderungen, bevor etwas veröffentlicht wird.
+        sie, baut das Modell und zeigt die Änderungen, bevor etwas veröffentlicht wird. Über die
+        API (z. B. aus einem Chat mit Claude) eingereichte Hausdateien erscheinen hier als Vorschlag.
       </p>
       <div className="flex flex-wrap gap-2 mt-2">
         <button type="button" className="btn" onClick={() => void runExport()} disabled={busy !== null}>
@@ -138,6 +174,30 @@ export function ModelExchange({ signedIn }: { signedIn: boolean }) {
           onChange={(event) => void runImport([...(event.target.files ?? [])])}
         />
       </div>
+
+      {proposals.map((proposal) => (
+        <div key={`proposal-${proposal.variant}`} className="card p-3 mt-3 text-sm border-accent/60">
+          <div className="font-medium">
+            Vorschlag für {VARIANT_LABEL[proposal.variant]}
+            <span className="text-muted font-normal">
+              {proposal.proposedBy && ` · von ${proposal.proposedBy}`}
+              {proposal.proposedAt && ` · ${formatWhen(proposal.proposedAt)}`}
+            </span>
+          </div>
+          {proposal.note && <p className="mt-1">„{proposal.note}“</p>}
+          <p className="text-xs text-muted mt-1">
+            Über die API eingereicht{proposal.basedOn && `, beruht auf v${proposal.basedOn}`}. Noch nicht veröffentlicht.
+          </p>
+          <div className="flex flex-wrap gap-2 mt-3">
+            <button type="button" className="btn" onClick={() => void checkProposal(proposal)} disabled={busy !== null}>
+              {busy === 'import' ? 'Wird geprüft und gebaut…' : 'Vorschlag prüfen'}
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => dropProposal(proposal)} disabled={busy !== null}>
+              Vorschlag verwerfen
+            </button>
+          </div>
+        </div>
+      ))}
 
       {imports.map((item) => {
         const { result } = item;

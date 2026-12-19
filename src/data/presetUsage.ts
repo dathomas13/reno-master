@@ -9,18 +9,20 @@ import {
   type Cost,
   type DiaryEntry,
   type Phase,
+  type ProjectDocument,
   type Task,
   type Trade,
 } from './types';
 
 export interface UsageSources {
   diary?: Pick<DiaryEntry, 'present' | 'weather'>[];
-  costs?: Pick<Cost, 'category' | 'paymentStatus' | 'paidBy' | 'paymentMethod'>[];
+  costs?: Pick<Cost, 'category' | 'paymentStatus' | 'paidBy' | 'paymentMethod' | 'marks'>[];
   tasks?: Pick<Task, 'status' | 'priority' | 'area' | 'assignees'>[];
   contacts?: Pick<Contact, 'roles' | 'status'>[];
   contactLogs?: Pick<ContactLog, 'channel' | 'participants'>[];
   trades?: Pick<Trade, 'status' | 'priority'>[];
   phases?: Pick<Phase, 'status'>[];
+  documents?: Pick<ProjectDocument, 'docType'>[];
 }
 
 /**
@@ -58,6 +60,9 @@ export function countUsage(
     case 'paymentMethods':
       sources.costs?.forEach((cost) => bumpOne(cost.paymentMethod));
       break;
+    case 'costMarks':
+      sources.costs?.forEach((cost) => bumpEach(cost.marks));
+      break;
     case 'paymentStatus':
       sources.costs?.forEach((cost) => bumpOne(cost.paymentStatus));
       break;
@@ -86,6 +91,9 @@ export function countUsage(
     case 'contactChannels':
       sources.contactLogs?.forEach((log) => bumpOne(log.channel));
       break;
+    case 'documentTypes':
+      sources.documents?.forEach((document) => bumpOne(document.docType));
+      break;
   }
   return counts;
 }
@@ -99,6 +107,7 @@ export function usePresetUsage(setKey: OptionSetKey): Map<string, number> {
   const contactLogs = useCollection<ContactLog>(COL.contactLogs);
   const trades = useCollection<Trade>(COL.trades);
   const phases = useCollection<Phase>(COL.phases);
+  const documents = useCollection<ProjectDocument>(COL.documents);
   return useMemo(
     () =>
       countUsage(setKey, {
@@ -109,7 +118,8 @@ export function usePresetUsage(setKey: OptionSetKey): Map<string, number> {
         contactLogs: contactLogs.data,
         trades: trades.data,
         phases: phases.data,
+        documents: documents.data,
       }),
-    [setKey, diary.data, costs.data, tasks.data, contacts.data, contactLogs.data, trades.data, phases.data],
+    [setKey, diary.data, costs.data, tasks.data, contacts.data, contactLogs.data, trades.data, phases.data, documents.data],
   );
 }

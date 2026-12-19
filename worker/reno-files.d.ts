@@ -16,3 +16,7 @@ export function resolveOption(entries: readonly WorkerOptionEntry[], value: unkn
 
 declare const worker: { fetch(request: Request, env: Record<string, unknown>, ctx?: unknown): Promise<Response> };
 export default worker;
+
+export const MODEL_VARIANTS: readonly string[];
+export function proposalDocId(variant: string): string;
+export function proposalText(source: unknown, variant: string): { text: string; version: string };

@@ -122,8 +122,12 @@ Claude ──Token──▶ Worker /api/v1, /mcp ──Dienstkonto──▶ Fire
   E-Mail, Status) und per `appendText` (ein Absatz angehängt) – nie löschen. Ein verlorenes
   Token kann so nichts Älteres zerstören, und ein Missverständnis im Chat schreibt keine
   gepflegte Rechnung um.
-- Rechte (Kosten, Aufgaben, Tagebuch, Notizen, Kontakte und Gespräche, Lesen) lassen sich
-  in der App nachträglich ändern; das Token bleibt dasselbe.
+- Rechte (Kosten, Aufgaben, Tagebuch, Notizen, Kontakte und Gespräche, Lesen, Hausmodell
+  vorschlagen) lassen sich in der App nachträglich ändern; das Token bleibt dasselbe.
+- Das Hausmodell lässt sich lesen (Recht „Lesen“) und als **Vorschlag** hochladen (Recht
+  „Hausmodell vorschlagen“). Veröffentlichen kann die API nicht: der Vorschlag wartet unter
+  Einstellungen → 3D-Modelle, wo die App ihn baut, prüft, in 3D zeigt und auf Knopfdruck
+  als neue Version veröffentlicht.
 
 Das ist dasselbe Muster wie die „personal access tokens“ bei GitHub: für einen einzelnen
 Menschen mit eigenem Werkzeug einfacher und genauso sicher wie OAuth, solange das Token wie
@@ -156,8 +160,10 @@ Besitzer und Rechte.
 
 Der MCP-Server (Streamable HTTP, zustandslos) bietet `get_catalog`, `create_cost`,
 `create_task`, `create_diary_entry`, `create_note`, `create_contact`, `create_contact_log`,
-`update_entry`, `complete_task`, `list_entries`, `search`, `summarize_costs` und
-`delete_entry` – nur die, die das Token darf.
+`update_entry`, `complete_task`, `list_entries`, `search`, `summarize_costs`,
+`delete_entry`, `get_model`, `propose_model` und `withdraw_model_proposal` – nur die, die das
+Token darf. `get_model` antwortet mit zwei Textblöcken: Angaben (Version, Notiz, offener
+Vorschlag) und die Hausdatei selbst, wörtlich.
 
 ### REST-Routen
 
@@ -179,12 +185,16 @@ Alle mit `Authorization: Bearer <token>`, Antworten als JSON, Fehler als `{ "err
 | `GET /api/v1/costs/summary?groupBy=category&from=…&to=…` | read | Summen nach `category`, `trade` (mit Budget und Rest), `month`, `paidBy`, `paymentStatus` oder `room`; Filter `category`, `trade`, `paidBy`, `paymentStatus`, `room` |
 | `GET /api/v1/search?q=…` | read | Wörter in allen Sammlungen, Wortteile zählen, Umlaute egal; `collections=` grenzt ein |
 | `DELETE /api/v1/<sammlung>/<id>` | Schreibrecht der Sammlung | nur über die API Angelegtes |
+| `GET /api/v1/model/<variante>` | read | Hausdatei (`sourceText`, wörtlich) mit `version`, `note`, offenem `proposal`; Varianten `ist`, `soll`, `aktuell` |
+| `PUT /api/v1/model/<variante>/proposal` | model | `{ "source": <Hausdatei als Objekt oder Text>, "note": "…" }` – legt einen Vorschlag ab (bis 900 KB), ersetzt einen älteren; veröffentlicht nicht |
+| `DELETE /api/v1/model/<variante>/proposal` | model | Vorschlag zurückziehen |
 
 Sammlungen: `costs`, `tasks`, `diary`, `notes`, `contacts`, `contactLogs`.
 
 Felder wie im Datenmodell (`PLAN.md`, Abschnitt 5), z. B. für Kosten `amountGross`
 (Pflicht, Zahl oder „12,40“), `vendor`, `description`, `category`, `date`, `paidBy`,
-`paymentMethod`, `paymentStatus`, `tradeId`, `vatRate`, `invoiceNumber`, `notes`.
+`paymentMethod`, `paymentStatus`, `tradeId`, `vatRate`, `invoiceNumber`, `notes`,
+`marks` (Förderung, auf die die Rechnung angerechnet wird, z. B. KfW).
 Auswahlwerte gehen als Kennung **oder** Name (`"category": "Verpflegung Helfer"`);
 gespeichert wird immer die Kennung, Unbekanntes lehnt der Worker mit den möglichen Werten
 ab. Gewerke und Phasen auch über einen eindeutigen Namensteil (`"trade": "Elektrik"`).
@@ -206,7 +216,7 @@ Ablauf der Anzeige-Adressen, die Pfad-Prüfung (`..`, führende Schrägstriche, 
 und dass ein selbst gebautes Ticket mit `alg: none` abgewiesen wird. Die API läuft dort
 vollständig gegen ein nachgebautes Firestore: Dienstkonto-Ticket, Token-Prüfung (Ablauf,
 Besitzer, Rechte), Anlegen, gestuftes Ändern, Anhängen ans Tagebuch, Räume, Kontakte und
-Gespräche, Auswertung, Suche, Lesen, Abhaken, Löschen und MCP. Die CI
+Gespräche, Auswertung, Suche, Lesen, Abhaken, Löschen, Hausmodell lesen und vorschlagen und MCP. Die CI
 führt den Selbsttest bei jedem Push aus.
 
 Nicht geprüft werden kann hier: der Worker im echten Betrieb, das Zusammenspiel mit R2 und

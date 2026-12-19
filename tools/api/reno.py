@@ -13,6 +13,7 @@ Braucht zwei Umgebungsvariablen:
   python3 tools/api/reno.py catalog                              # Kategorien, Personen, Gewerke …
   python3 tools/api/reno.py add costs '{"amountGross": 12.4, "vendor": "Hornbach", "description": "Schrauben", "category": "Material allgemein"}'
   python3 tools/api/reno.py add tasks '{"title": "Fliesenkleber nachkaufen", "assignees": ["Thomas"]}'
+  python3 tools/api/reno.py add tasks '{"title": "Fliesenleger anrufen", "reminderAt": "2026-10-14T08:30"}'
   python3 tools/api/reno.py add diary '{"text": "Schlitze für die Leitungen gestemmt.", "present": ["Thomas", "Wolfgang"]}'
   python3 tools/api/reno.py add notes '{"text": "Estrich braucht 4 Wochen"}'
   python3 tools/api/reno.py add contactLogs '{"contact": "Müller", "text": "Kommt Donnerstag", "channel": "Anruf"}'
@@ -25,6 +26,12 @@ Braucht zwei Umgebungsvariablen:
   python3 tools/api/reno.py list contacts --query elektro
   python3 tools/api/reno.py done <aufgaben-id>
   python3 tools/api/reno.py delete costs <id>                    # nur, was über die API kam
+  python3 tools/api/reno.py model get ist -o haus-ist.json       # Hausdatei des Bestands (soll: Planung)
+  python3 tools/api/reno.py model propose haus-ist.json --note "EG-Wand verschoben"
+  python3 tools/api/reno.py model withdraw ist                   # offenen Vorschlag zurückziehen
+
+Ein Modell-Vorschlag ist nicht veröffentlicht: die App prüft und baut ihn unter
+Einstellungen → 3D-Modelle, dort wird er per Knopf zur neuen Version.
 """
 import argparse
 import json
@@ -36,6 +43,7 @@ import urllib.request
 
 
 COLLECTIONS = ["costs", "tasks", "diary", "notes", "contacts", "contactLogs"]
+VARIANTS = ["ist", "soll", "aktuell"]
 
 
 def read_json(raw: str) -> dict:
@@ -72,6 +80,35 @@ def call(method: str, path: str, body: dict | None = None):
         sys.exit(f"{base} nicht erreichbar: {error.reason} (Netzwerkzugriff der Umgebung prüfen)")
 
 
+def run_model(args) -> dict:
+    if args.action == "get":
+        result = call("GET", f"/model/{args.variant}")
+        text = result.pop("sourceText", None)
+        if args.output:
+            if text is None:
+                sys.exit(result.get("sourceMissing", "Die Veröffentlichung hat keine Hausdatei."))
+            with open(args.output, "w", encoding="utf-8") as out:
+                out.write(text if text.endswith("\n") else text + "\n")
+            result["written"] = args.output
+        elif text is not None:
+            result["sourceBytes"] = len(text.encode("utf-8"))
+            result["hint"] = "-o <datei> schreibt die Hausdatei"
+        return result
+    if args.action == "propose":
+        raw = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
+        try:
+            variant = json.loads(raw.lstrip("\ufeff")).get("variant")
+        except (ValueError, AttributeError):
+            sys.exit("Die Hausdatei ist kein gültiges JSON.")
+        if variant not in VARIANTS:
+            sys.exit(f"variant in der Datei muss {', '.join(VARIANTS)} sein")
+        body = {"source": raw}
+        if args.note:
+            body["note"] = args.note
+        return call("PUT", f"/model/{variant}/proposal", body)
+    return call("DELETE", f"/model/{args.variant}/proposal")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -102,7 +139,21 @@ def main() -> None:
         summary.add_argument(f"--{name}")
     search = sub.add_parser("search", help="in allen Einträgen suchen")
     search.add_argument("query", nargs="+")
+    model = sub.add_parser("model", help="Hausmodell (Hausdatei reno-haus/1) lesen oder vorschlagen")
+    model_sub = model.add_subparsers(dest="action", required=True)
+    model_get = model_sub.add_parser("get", help="veröffentlichte Hausdatei holen")
+    model_get.add_argument("variant", choices=VARIANTS)
+    model_get.add_argument("-o", "--output", help="Hausdatei in diese Datei schreiben (sonst nur die Angaben)")
+    model_propose = model_sub.add_parser("propose", help="geänderte Hausdatei als Vorschlag hochladen")
+    model_propose.add_argument("file", help="die Hausdatei, oder - für stdin")
+    model_propose.add_argument("--note", help="was sich ändert, ein Satz")
+    model_withdraw = model_sub.add_parser("withdraw", help="offenen Vorschlag zurückziehen")
+    model_withdraw.add_argument("variant", choices=VARIANTS)
     args = parser.parse_args()
+
+    if args.command == "model":
+        print(json.dumps(run_model(args), ensure_ascii=False, indent=1))
+        return
 
     if args.command == "whoami":
         result = call("GET", "")

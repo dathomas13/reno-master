@@ -22,7 +22,9 @@ check('eine frisch signierte Adresse gilt', await validSignature(path, soon, sig
 check('abgelaufen gilt nicht', !(await validSignature(path, Date.now() - 1000, signature, secret)));
 check('anderer Pfad gilt nicht', !(await validSignature('photos/anders.jpg', soon, signature, secret)));
 check('anderes Geheimnis gilt nicht', !(await validSignature(path, soon, signature, 'falsch')));
-check('verfälschte Signatur gilt nicht', !(await validSignature(path, soon, signature.slice(0, -1) + '0', secret)));
+// das letzte Zeichen sicher ändern: endet die Signatur schon auf 0, wäre „+ '0'“ keine Verfälschung
+const tampered = signature.slice(0, -1) + (signature.endsWith('0') ? '1' : '0');
+check('verfälschte Signatur gilt nicht', !(await validSignature(path, soon, tampered, secret)));
 check('leere Signatur gilt nicht', !(await validSignature(path, soon, '', secret)));
 check('gleiche Eingabe, gleiche Signatur', (await sign(path, soon, secret)) === signature);
 
@@ -185,7 +187,7 @@ const strangers = `reno_${'S'.repeat(43)}`;
 const put = (key, value) => docs.set(key, { fields: encodeFields(value), updateTime: stamp() });
 put('meta/api-tokens', {
   tokens: {
-    t1: { name: 'Claude', hash: await sha256Hex(fullToken), scopes: ['costs', 'tasks', 'diary', 'notes', 'contacts', 'read'], createdBy: 'Thomas@example.de', createdAt: '2026-10-01T10:00:00Z' },
+    t1: { name: 'Claude', hash: await sha256Hex(fullToken), scopes: ['costs', 'tasks', 'diary', 'notes', 'contacts', 'read', 'model'], createdBy: 'Thomas@example.de', createdAt: '2026-10-01T10:00:00Z' },
     t2: { name: 'nur lesen', hash: await sha256Hex(readOnly), scopes: ['read'], createdBy: 'sarah@example.de', createdAt: '2026-10-01T10:00:00Z' },
     t3: { name: 'fremd', hash: await sha256Hex(strangers), scopes: ['costs'], createdBy: 'wer@anders.de', createdAt: '2026-10-01T10:00:00Z' },
     t5: { name: 'nur Kosten', hash: await sha256Hex(`reno_${'K'.repeat(43)}`), scopes: ['costs'], createdBy: 'sarah@example.de' },
@@ -260,6 +262,14 @@ check('Aufgabe: Personen und Priorität als Kennung', storedTask.assignees.join(
 check('Aufgabe: falsches Datum: 400', (await call('POST', '/api/v1/tasks', fullToken, { title: 'x', due: '2026-02-30' })).status === 400);
 const open = await call('GET', '/api/v1/tasks', readOnly);
 check('offene Aufgaben lesen', open.body.entries.length === 2 && open.body.entries[0].id === task.body.id);
+const reminded = await call('POST', '/api/v1/tasks', fullToken, { title: 'Fliesenleger anrufen', reminderAt: '2026-10-14T08:30' });
+check('Aufgabe mit Erinnerung: reminderAt mit Sekunden gespeichert',
+  reminded.status === 201 && decodeFields(docs.get(`tasks/${reminded.body.id}`).fields).reminderAt === '2026-10-14T08:30:00');
+check('Erinnerung ohne Uhrzeit: 400', (await call('POST', '/api/v1/tasks', fullToken, { title: 'x', reminderAt: '2026-10-14' })).status === 400);
+check('Erinnerung 25 Uhr: 400', (await call('POST', '/api/v1/tasks', fullToken, { title: 'x', reminderAt: '2026-10-14T25:00' })).status === 400);
+const remindApp = await call('PATCH', '/api/v1/tasks/old1', fullToken, { reminderAt: '2026-10-15T07:00' });
+check('Erinnerung an einer App-Aufgabe nachträglich setzen',
+  remindApp.status === 200 && decodeFields(docs.get('tasks/old1').fields).reminderAt === '2026-10-15T07:00:00');
 check('Katalog: Räume der Planung', catalog.body.rooms.map((r) => r.name).join() === 'Bad,Flur (EG),Flur (OG),Technikraum');
 const done = await call('POST', '/api/v1/tasks/old1/done', fullToken);
 const storedDone = decodeFields(docs.get('tasks/old1').fields);
@@ -291,9 +301,9 @@ const init = await rpc(fullToken, { jsonrpc: '2.0', id: 1, method: 'initialize',
 check('MCP initialize', init.body.result.protocolVersion === '2025-06-18' && init.body.result.capabilities.tools);
 check('MCP Benachrichtigung: 202 ohne Antwort', (await rpc(fullToken, { jsonrpc: '2.0', method: 'notifications/initialized' })).status === 202);
 const tools = await rpc(fullToken, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
-check('MCP: alle Werkzeuge für das volle Token', tools.body.result.tools.length === 13);
+check('MCP: alle Werkzeuge für das volle Token', tools.body.result.tools.length === 16);
 const readTools = await rpc(readOnly, { jsonrpc: '2.0', id: 3, method: 'tools/list' });
-check('MCP: Lese-Token sieht nur Katalog und Lesen', readTools.body.result.tools.map((t) => t.name).join() === 'get_catalog,list_entries,search,summarize_costs');
+check('MCP: Lese-Token sieht nur Katalog und Lesen', readTools.body.result.tools.map((t) => t.name).join() === 'get_catalog,list_entries,search,summarize_costs,get_model');
 const viaPath = await rpc('', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'create_cost', arguments: { amountGross: 12.4, vendor: 'Hornbach', description: 'Schrauben', category: 'werkzeug' } } }, `/mcp/${fullToken}`);
 const created = JSON.parse(viaPath.body.result.content[0].text);
 check('MCP mit Token im Pfad: Kosten angelegt', !viaPath.body.result.isError && decodeFields(docs.get(`costs/${created.id}`).fields).amountGross === 12.4);
@@ -355,7 +365,9 @@ check('Auswertung nach Gewerk', summary.status === 200 && elektrik?.total === 10
 check('Auswertung: offene Summe', summary.body.unpaid.count === 0 && summary.body.count === docs.size - [...docs.keys()].filter((k) => !k.startsWith('costs/')).length);
 const october = await call('GET', '/api/v1/costs/summary?groupBy=category&from=2026-10-01', readOnly);
 check('Auswertung ab Datum ohne die Septemberrechnung', october.body.count > 0 && !october.body.groups.some((g) => g.total >= 1000));
-check('Auswertung nach Monat chronologisch', (await call('GET', '/api/v1/costs/summary?groupBy=month', readOnly)).body.groups.map((g) => g.key).join() === '2026-09,2026-10');
+// ohne Datum angelegte Kosten landen im laufenden Monat, also nur den festen Monat und die Reihenfolge prüfen
+const months = (await call('GET', '/api/v1/costs/summary?groupBy=month', readOnly)).body.groups.map((g) => g.key);
+check('Auswertung nach Monat chronologisch', months.length === 2 && months[0] === '2026-09' && months[1] > '2026-09');
 check('unbekannte Gruppierung: 400', (await call('GET', '/api/v1/costs/summary?groupBy=farbe', readOnly)).status === 400);
 
 const found = await call('GET', '/api/v1/search?q=estrich', readOnly);
@@ -367,6 +379,57 @@ const mcpUpdate = await rpc(fullToken, { jsonrpc: '2.0', id: 7, method: 'tools/c
 check('MCP update_entry mit appendText', !mcpUpdate.body.result.isError && decodeFields(docs.get('notes/appnote1').fields).text.endsWith('Und lüften.'));
 const mcpSum = await rpc(readOnly, { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'summarize_costs', arguments: { groupBy: 'paidBy' } } });
 check('MCP summarize_costs', !mcpSum.body.result.isError && JSON.parse(mcpSum.body.result.content[0].text).groups.length > 0);
+
+// Hausmodell: lesen und als Vorschlag hochladen
+{
+// eine echte Hausdatei, kein nachgebautes Haus: die Prüfung muss das wirkliche Format durchlassen
+const { readFileSync } = await import('node:fs');
+const houseText = readFileSync(new URL('../tools/model/testdata/haus-ist.json', import.meta.url), 'utf8');
+const house = JSON.parse(houseText);
+put('meta/model-ist', { variant: 'ist', version: '0.27', note: 'Bestand', generatedAt: '2026-09-30', scene: '{"prims":[]}', rooms: null, source: houseText });
+const model = await call('GET', '/api/v1/model/ist', readOnly);
+check('Modell lesen: Version und Hausdatei', model.status === 200 && model.body.version === '0.27' && JSON.parse(model.body.sourceText).format === 'reno-haus/1');
+check('Modell lesen: ohne Szene', model.body.scene === undefined && model.body.proposal === undefined);
+const noSource = await call('GET', '/api/v1/model/soll', readOnly);
+check('Modell ohne Hausdatei sagt das', noSource.status === 200 && noSource.body.sourceText === null && typeof noSource.body.sourceMissing === 'string');
+check('Modell ohne Veröffentlichung: 404', (await call('GET', '/api/v1/model/aktuell', readOnly)).status === 404);
+check('unbekannte Variante: 400', (await call('GET', '/api/v1/model/garten', readOnly)).status === 400);
+check('Modell lesen ohne Leserecht: 403', (await call('GET', '/api/v1/model/ist', `reno_${'K'.repeat(43)}`)).status === 403);
+
+const changed = { ...house, walls: house.walls.map((w, i) => (i === 0 ? { ...w, name: `${w.name} geändert` } : w)) };
+check('echte Hausdatei unverändert hochladen: 201', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: houseText })).status === 201);
+check('echte Hausdatei als Objekt hochladen: 201', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: house })).status === 201);
+const soll = readFileSync(new URL('../tools/model/testdata/haus-soll.json', import.meta.url), 'utf8');
+check('echte Planungsdatei hochladen: 201', (await call('PUT', '/api/v1/model/soll/proposal', fullToken, { source: soll })).status === 201);
+check('Hausdatei ohne Wände: 400', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: { ...house, walls: [] } })).status === 400);
+await call('DELETE', '/api/v1/model/soll/proposal', fullToken);
+await call('DELETE', '/api/v1/model/ist/proposal', fullToken);
+check('Vorschlag ohne Modellrecht: 403', (await call('PUT', '/api/v1/model/ist/proposal', readOnly, { source: changed })).status === 403);
+check('Vorschlag mit falscher Variante: 400', (await call('PUT', '/api/v1/model/soll/proposal', fullToken, { source: changed })).status === 400);
+check('Vorschlag ohne Format: 400', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: { ...changed, format: 'x' } })).status === 400);
+check('Vorschlag aus kaputtem Text: 400', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: '{kaputt' })).status === 400);
+const proposed = await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: changed, note: 'EG höher' });
+const proposal = decodeFields(docs.get('meta/model-vorschlag-ist').fields);
+check('Vorschlag ablegen: 201', proposed.status === 201 && proposed.body.replaced === false && proposed.body.published === house.version);
+check('Vorschlag steht mit Text, Notiz und Herkunft', JSON.parse(proposal.source).walls[0].name.endsWith('geändert') && proposal.note === 'EG höher' && proposal.createdVia === 'api:t1' && typeof proposal.proposedAt === 'string');
+check('Vorschlag fasst das veröffentlichte Modell nicht an', decodeFields(docs.get('meta/model-ist').fields).source === houseText);
+check('Modell lesen nennt den offenen Vorschlag', (await call('GET', '/api/v1/model/ist', readOnly)).body.proposal.note === 'EG höher');
+const again = await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: JSON.stringify({ ...changed, version: '0.20' }) });
+check('zweiter Vorschlag ersetzt und warnt bei alter Basis', again.body.replaced === true && again.body.warnings.length === 1);
+check('Hausdatei als Text bleibt wörtlich', decodeFields(docs.get('meta/model-vorschlag-ist').fields).source === JSON.stringify({ ...changed, version: '0.20' }));
+const big = { ...changed, note: 'x'.repeat(100 * 1024) };
+check('Hausdatei über 64 KB geht durch', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: big })).status === 201);
+
+const mcpModel = await rpc(readOnly, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'get_model', arguments: { variant: 'ist' } } });
+check('MCP get_model: Angaben und Hausdatei als zwei Blöcke', !mcpModel.body.result.isError && mcpModel.body.result.content.length === 2 && JSON.parse(mcpModel.body.result.content[1].text).variant === 'ist');
+const modelTools = (await rpc(readOnly, { jsonrpc: '2.0', id: 10, method: 'tools/list' })).body.result.tools.map((t) => t.name);
+check('MCP: Vorschlagen nur mit Modellrecht', modelTools.includes('get_model') && !modelTools.includes('propose_model'));
+const mcpPropose = await rpc(fullToken, { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'propose_model', arguments: { variant: 'ist', source: changed, note: 'per MCP' } } });
+check('MCP propose_model', !mcpPropose.body.result.isError && decodeFields(docs.get('meta/model-vorschlag-ist').fields).note === 'per MCP');
+const withdrawn = await call('DELETE', '/api/v1/model/ist/proposal', fullToken);
+check('Vorschlag zurückziehen', withdrawn.body.deleted === true && !docs.has('meta/model-vorschlag-ist'));
+check('Zurückziehen ohne Vorschlag ist kein Fehler', (await call('DELETE', '/api/v1/model/ist/proposal', fullToken)).body.deleted === false);
+}
 
 // reine Helfer
 check('Betrag "1.234,56" wird 1234.56', parseAmount('1.234,56', 'x') === 1234.56);

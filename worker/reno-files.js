@@ -16,7 +16,8 @@
  *   GET    /files/<pfad>?exp=…&sig=…            – die Adresse aus /link, ohne Anmeldung
  *   GET    /diag            Liste der Geräteprotokolle   (Kopfzeile: Authorization: Bearer <DIAG_TOKEN>)
  *   GET    /diag/<gerät>    ein Geräteprotokoll          (dito)
- *   …      /api/v1/…        Kosten, Aufgaben, Tagebuch, Notizen von außen (Authorization: Bearer <API-Token>)
+ *   …      /api/v1/…        Kosten, Aufgaben, Tagebuch, Notizen von außen, Hausmodell lesen
+ *                            und vorschlagen (Authorization: Bearer <API-Token>)
  *   POST   /mcp, /mcp/<API-Token>   dasselbe als MCP-Server für Claude
  *
  * Die API ist weiter unten beschrieben (Abschnitt „API“) und in worker/README.md.
@@ -315,10 +316,12 @@ const TOKEN_PATTERN = /^reno_[A-Za-z0-9_-]{43}$/;
 /** lastUsedAt höchstens so oft schreiben – jede Änderung weckt alle offenen Apps */
 const LAST_USED_EVERY_MS = 60 * 60 * 1000;
 const MAX_BODY_BYTES = 64 * 1024;
+/** eine Hausdatei hat ~25 KB; Luft bis knapp unter die 1 MiB eines Firestore-Dokuments */
+const MAX_MODEL_BODY_BYTES = 900 * 1024;
 const DEFAULT_APP_URL = 'https://dathomas13.github.io/reno-master/';
 
 /** Rechte eines Tokens: je Bereich schreiben (contacts: Kontakte und Gespräche), dazu lesen */
-export const API_SCOPES = ['costs', 'tasks', 'diary', 'notes', 'contacts', 'read'];
+export const API_SCOPES = ['costs', 'tasks', 'diary', 'notes', 'contacts', 'read', 'model'];
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -365,6 +368,7 @@ export const OPTION_LABELS = {
   ],
   contactChannels: ['Anruf', 'Termin', 'E-Mail', 'Nachricht', 'Sonstiges'],
   contactStatus: ['Angefragt', 'Angebot erhalten', 'Beauftragt', 'Aktiv', 'Abgeschlossen', 'Abgelehnt'],
+  costMarks: ['KfW'],
 };
 /** feste Sets: die Kennungen stehen im Code, das Dokument benennt und sortiert nur */
 const FIXED_OPTION_SETS = ['taskStatus', 'priority', 'paymentStatus'];
@@ -584,6 +588,18 @@ function optionalDateTime(value, field) {
   return value.length === 16 ? `${value}:00` : value;
 }
 
+/** Zeitpunkt einer Aufgaben-Erinnerung (Europe/Berlin): mit Uhrzeit, sonst wüsste das Telefon nicht, wann */
+function reminderDateTime(value, field) {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value)) {
+    throw new ApiError(400, `${field}: Zeitpunkt als JJJJ-MM-TTThh:mm erwartet (Uhrzeit Europe/Berlin)`);
+  }
+  optionalDate(value.slice(0, 10), field);
+  const [hour, minute] = value.slice(11, 16).split(':').map(Number);
+  if (hour > 23 || minute > 59) throw new ApiError(400, `${field}: ${value.slice(11, 16)} ist keine Uhrzeit`);
+  return value.length === 16 ? `${value}:00` : value;
+}
+
 function contact(field) {
   return (value, catalog) => {
     if (value === undefined || value === null || value === '') return undefined;
@@ -623,6 +639,7 @@ const SPECS = {
       paymentMethod: { parse: option('paymentMethods', 'paymentMethod') },
       invoiceNumber: { parse: textField('invoiceNumber', 100) },
       notes: { parse: textField('notes', 5000) },
+      marks: { parse: options('costMarks', 'marks'), empty: [] },
     },
     created: { receiptPhotoIds: [] },
     /** Netto und MwSt. folgen Brutto und Satz, wie im Kosten-Editor */
@@ -635,7 +652,7 @@ const SPECS = {
     check(merged) {
       if (!merged.vendor && !merged.description) throw new ApiError(400, 'vendor oder description angeben');
     },
-    foreign: ['paymentStatus', 'paidBy', 'paymentMethod'],
+    foreign: ['paymentStatus', 'paidBy', 'paymentMethod', 'marks'],
     appendTo: 'notes',
     search: ['vendor', 'description', 'notes', 'invoiceNumber'],
     title: (doc) => `${doc.vendor || doc.description || 'Kosten'} · ${doc.amountGross} €`,
@@ -655,6 +672,7 @@ const SPECS = {
       tradeId: { parse: trade('tradeId') },
       phaseId: { parse: phase('phaseId') },
       roomIds: { parse: rooms('rooms'), empty: [] },
+      reminderAt: { parse: (v) => reminderDateTime(v, 'reminderAt') },
     },
     created: {},
     /** wie toggleTaskDone: erledigt setzt doneAt und nimmt die Erinnerung weg, offen nimmt doneAt weg */
@@ -666,7 +684,7 @@ const SPECS = {
       if (!done && was) return { doneAt: undefined };
       return {};
     },
-    foreign: ['status', 'due', 'priority', 'assignees'],
+    foreign: ['status', 'due', 'priority', 'assignees', 'reminderAt'],
     appendTo: 'notes',
     search: ['title', 'notes'],
     title: (doc) => doc.title,
@@ -1497,13 +1515,168 @@ async function searchEntries(env, auth, params) {
   return { query, count: hits.length, hits: hits.slice(0, limit) };
 }
 
+// ------------------------------------------------ Hausmodell: lesen und vorschlagen
+//
+// Das 3D-Modell steht in meta/model-<variante> (Szene, Räume, Hausdatei als JSON-Text,
+// src/data/modelRelease.ts). Die API gibt nur die Hausdatei heraus – sie ist die Quelle,
+// aus der die App Szene, Räume und Pläne selbst baut.
+//
+// Hochladen veröffentlicht bewusst nicht: die Hausdatei landet als Vorschlag in
+// meta/model-vorschlag-<variante>, und die App zeigt ihn unter Einstellungen → 3D-Modelle
+// mit derselben Prüfung, Änderungsliste und 3D-Vorschau wie einen Datei-Import. Erst der
+// Knopf dort vergibt die Version und veröffentlicht. So baut nur ein Builder das Modell
+// (src/modules/modelBuild), und kein Token kann allen Geräten ein kaputtes Haus schicken.
+
+export const MODEL_VARIANTS = ['ist', 'aktuell', 'soll'];
+const MODEL_FORMAT = 'reno-haus/1';
+
+function modelVariant(value) {
+  const variant = String(value ?? '').trim().toLowerCase();
+  if (!MODEL_VARIANTS.includes(variant)) throw new ApiError(400, `variant: ${MODEL_VARIANTS.join(', ')}`);
+  return variant;
+}
+
+export function proposalDocId(variant) {
+  return `model-vorschlag-${variant}`;
+}
+
+/**
+ * Prüft eine hochgeladene Hausdatei, so weit es ohne Builder geht: JSON, Format, Variante,
+ * Größe. Alles Weitere (Wände, Räume, Öffnungen) prüft die App beim Übernehmen.
+ * Gibt den Text so zurück, wie er gespeichert wird.
+ */
+export function proposalText(source, variant) {
+  let parsed;
+  let text;
+  if (typeof source === 'string') {
+    text = source.replace(/^\uFEFF/, '');
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new ApiError(400, 'source: kein gültiges JSON');
+    }
+  } else if (source && typeof source === 'object' && !Array.isArray(source)) {
+    parsed = source;
+    text = JSON.stringify(source, null, 2);
+  } else {
+    throw new ApiError(400, 'source: die Hausdatei fehlt (Objekt oder JSON-Text)');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new ApiError(400, 'source: keine Hausdatei');
+  if (parsed.format !== MODEL_FORMAT) throw new ApiError(400, `source: format muss "${MODEL_FORMAT}" sein`);
+  if (parsed.variant !== variant) {
+    throw new ApiError(400, `source: die Datei ist variant "${parsed.variant}", hochgeladen wird für "${variant}"`);
+  }
+  // die Geschosse stehen je Wand und Raum (floor), eine Liste auf oberster Ebene gibt es nicht
+  if (!Array.isArray(parsed.walls) || parsed.walls.length === 0) throw new ApiError(400, 'source: walls fehlt oder ist leer');
+  if (!Array.isArray(parsed.rooms)) throw new ApiError(400, 'source: rooms fehlt');
+  if (!parsed.params || typeof parsed.params !== 'object' || Array.isArray(parsed.params)) throw new ApiError(400, 'source: params fehlt');
+  if (text.length > MAX_MODEL_BODY_BYTES) throw new ApiError(413, 'source: die Hausdatei ist zu groß');
+  return { text, version: typeof parsed.version === 'string' ? parsed.version : '' };
+}
+
+const MODEL_FIELDS = ['variant', 'version', 'note', 'generatedAt', 'source'];
+const PROPOSAL_FIELDS = ['variant', 'note', 'basedOn', 'baseVersion', 'proposedAt', 'proposedBy'];
+
+async function firestoreGetMasked(env, path, fields) {
+  try {
+    const mask = fields.map((field) => `mask.fieldPaths=${encodeURIComponent(field)}`).join('&');
+    const doc = await firestore(env, 'GET', `/${path}?${mask}`);
+    return decodeFields(doc.fields ?? {});
+  } catch (error) {
+    if (error.firestoreStatus === 'NOT_FOUND') return null;
+    throw error;
+  }
+}
+
+function proposalSummary(doc) {
+  if (!doc) return null;
+  return withoutUndefined({
+    note: doc.note || undefined,
+    basedOn: doc.basedOn || undefined,
+    proposedAt: doc.proposedAt || undefined,
+    proposedBy: doc.proposedBy || undefined,
+  });
+}
+
+/** die veröffentlichte Hausdatei einer Variante, mit Version und offenem Vorschlag */
+async function getModel(env, auth, variantInput) {
+  requireScope(auth, 'read');
+  const variant = modelVariant(variantInput);
+  const [doc, proposal] = await Promise.all([
+    firestoreGetMasked(env, `meta/model-${variant}`, MODEL_FIELDS),
+    firestoreGetMasked(env, `meta/${proposalDocId(variant)}`, PROPOSAL_FIELDS),
+  ]);
+  if (!doc || !doc.version) throw new ApiError(404, `Es gibt kein veröffentlichtes Modell „${variant}“`);
+  const source = typeof doc.source === 'string' && doc.source ? doc.source : null;
+  return withoutUndefined({
+    variant,
+    version: String(doc.version),
+    note: doc.note || undefined,
+    generatedAt: doc.generatedAt || undefined,
+    // ältere Veröffentlichungen ohne Hausdatei: Szene ja, Quelle nein
+    sourceText: source,
+    sourceMissing: source ? undefined : 'Diese Veröffentlichung trägt keine Hausdatei. In der App einmal exportieren und neu importieren.',
+    proposal: proposalSummary(proposal) ?? undefined,
+    link: `${String(env.APP_URL || DEFAULT_APP_URL).replace(/\/?$/, '/')}#/3d?variant=${variant}`,
+  });
+}
+
+/** legt eine Hausdatei als Vorschlag ab; ein älterer Vorschlag derselben Variante wird ersetzt */
+async function proposeModel(env, auth, variantInput, input) {
+  requireScope(auth, 'model');
+  const body = asObject(input);
+  const variant = modelVariant(variantInput ?? body.variant);
+  const { text, version } = proposalText(body.source, variant);
+  const note = body.note === undefined || body.note === null ? '' : String(body.note).trim().slice(0, 500);
+  const current = await firestoreGetMasked(env, `meta/model-${variant}`, ['version']);
+  const replaced = (await firestoreGetMasked(env, `meta/${proposalDocId(variant)}`, ['variant'])) !== null;
+  const record = {
+    variant,
+    source: text,
+    note,
+    basedOn: version,
+    baseVersion: current?.version ? String(current.version) : '',
+    proposedBy: auth.name,
+    createdVia: `api:${auth.id}`,
+  };
+  await firestoreCommit(env, [
+    {
+      update: { name: docName(env, `meta/${proposalDocId(variant)}`), fields: encodeFields(record) },
+      updateTransforms: [SERVER_TIME('proposedAt')],
+    },
+  ]);
+  const warnings = [];
+  if (current?.version && version && version !== String(current.version)) {
+    warnings.push(`Die Datei beruht auf v${version}, veröffentlicht ist v${current.version}. Änderungen dazwischen gehen verloren, wenn sie nicht enthalten sind.`);
+  }
+  return withoutUndefined({
+    ok: true,
+    variant,
+    replaced,
+    basedOn: version || undefined,
+    published: current?.version ? String(current.version) : undefined,
+    warnings: warnings.length ? warnings : undefined,
+    next: 'In der App: Einstellungen → 3D-Modelle → „Vorschlag prüfen“. Dort wird gebaut, verglichen, in 3D gezeigt und erst auf Knopfdruck veröffentlicht.',
+    link: `${String(env.APP_URL || DEFAULT_APP_URL).replace(/\/?$/, '/')}#/einstellungen#import`,
+  });
+}
+
+async function withdrawProposal(env, auth, variantInput) {
+  requireScope(auth, 'model');
+  const variant = modelVariant(variantInput);
+  const existing = await firestoreGetMasked(env, `meta/${proposalDocId(variant)}`, ['variant']);
+  if (!existing) return { ok: true, variant, deleted: false };
+  await firestoreCommit(env, [{ delete: docName(env, `meta/${proposalDocId(variant)}`) }]);
+  return { ok: true, variant, deleted: true };
+}
+
 // ------------------------------------------------ REST: /api/v1/…
 
-async function readBody(request) {
+async function readBody(request, limit = MAX_BODY_BYTES) {
   const length = Number(request.headers.get('content-length') ?? '0');
-  if (length > MAX_BODY_BYTES) throw new ApiError(413, 'Anfrage zu groß');
+  if (length > limit) throw new ApiError(413, 'Anfrage zu groß');
   const raw = await request.text();
-  if (raw.length > MAX_BODY_BYTES) throw new ApiError(413, 'Anfrage zu groß');
+  if (raw.length > limit) throw new ApiError(413, 'Anfrage zu groß');
   try {
     return raw ? JSON.parse(raw) : {};
   } catch {
@@ -1537,6 +1710,15 @@ async function handleApi(request, url, env, ctx) {
     }
     if (collection === 'search' && parts.length === 1 && method === 'GET') {
       return json(200, await searchEntries(env, auth, params));
+    }
+    if (collection === 'model' && parts.length === 2 && method === 'GET') {
+      return json(200, await getModel(env, auth, id));
+    }
+    if (collection === 'model' && action === 'proposal' && parts.length === 3) {
+      if (method === 'PUT' || method === 'POST') {
+        return json(201, await proposeModel(env, auth, id, await readBody(request, MAX_MODEL_BODY_BYTES)));
+      }
+      if (method === 'DELETE') return json(200, await withdrawProposal(env, auth, id));
     }
     if (collection === 'costs' && id === 'summary' && parts.length === 2 && method === 'GET') {
       return json(200, await summarizeCosts(env, auth, params));
@@ -1580,6 +1762,8 @@ const MCP_INSTRUCTIONS = [
   'Korrekturen mit update_entry statt löschen und neu anlegen. Selbst angelegte Einträge lassen sich ganz ändern, Einträge aus der App nur in wenigen Feldern und per appendText.',
   'Für ein Telefonat oder Treffen mit einem Handwerker create_contact_log; den Kontakt vorher mit list_entries (collection contacts, query) suchen.',
   'Fragen nach Ausgaben mit summarize_costs beantworten, nicht durch eigenes Zusammenzählen; Fragen nach früheren Ereignissen mit search.',
+  'Das 3D-Modell: get_model gibt die Hausdatei (Format reno-haus/1) einer Variante; geändert wird sie ganz zurückgegeben mit propose_model.',
+  'Ein Vorschlag ist noch nicht veröffentlicht: die App baut, prüft und zeigt ihn, veröffentlicht wird dort per Knopf. Das dem Benutzer so sagen.',
 ].join(' ');
 
 const ref = (description) => ({ type: 'string', description });
@@ -1616,6 +1800,7 @@ const MCP_TOOLS = [
         vatRate: { type: 'number', enum: [0, 7, 19], description: 'MwSt.-Satz, nur wenn bekannt' },
         invoiceNumber: ref('Rechnungsnummer'),
         notes: ref('Anmerkungen'),
+        marks: refs('Förderung, auf die die Rechnung angerechnet wird, z. B. KfW (options.costMarks); nur wenn der Benutzer es sagt'),
         id: ref('freiwillig: eigene id (8–40 Zeichen), macht eine Wiederholung unschädlich'),
       },
       required: ['amountGross'],
@@ -1625,13 +1810,17 @@ const MCP_TOOLS = [
   {
     name: 'create_task',
     scope: 'tasks',
-    description: 'Legt eine Aufgabe an.',
+    description: 'Legt eine Aufgabe an, auf Wunsch mit Erinnerung aufs Telefon (reminderAt). Eine Erinnerung für eine bestehende Aufgabe setzt update_entry mit changes.reminderAt.',
     inputSchema: {
       type: 'object',
       properties: {
         title: ref('Aufgabe in wenigen Worten'),
         notes: ref('Details'),
         due: ref('fällig am, JJJJ-MM-TT'),
+        reminderAt: ref(
+          'Erinnerung aufs Telefon, JJJJ-MM-TTThh:mm (Europe/Berlin). Kommt auf den Geräten der zuständigen Person ' +
+            '(ohne assignees bei allen), sobald die App die Aufgabe einmal gesehen hat',
+        ),
         priority: ref('options.priority, ohne Angabe mittel'),
         status: ref('options.taskStatus, ohne Angabe offen'),
         assignees: refs('zuständige Personen (options.people)'),
@@ -1720,7 +1909,7 @@ const MCP_TOOLS = [
     scope: 'write',
     description:
       'Ändert einen Eintrag. Über diese Schnittstelle angelegte Einträge: alle Felder wie beim Anlegen (null leert ein Feld). ' +
-      'Einträge aus der App nur: Kosten paymentStatus, paidBy, paymentMethod; Aufgaben status, due, priority, assignees; ' +
+      'Einträge aus der App nur: Kosten paymentStatus, paidBy, paymentMethod, marks; Aufgaben status, due, priority, assignees, reminderAt; ' +
       'Notizen pinned; Kontakte phone, email, status – und überall appendText (hängt einen Absatz an Text oder Notizen an).',
     inputSchema: {
       type: 'object',
@@ -1808,6 +1997,51 @@ const MCP_TOOLS = [
     },
     run: (env, auth, input) => deleteEntry(env, auth, String(input.collection ?? ''), input.id),
   },
+  {
+    name: 'get_model',
+    scope: 'read',
+    description:
+      'Gibt die veröffentlichte Hausdatei des 3D-Modells (Format reno-haus/1): Geschosse, Wände, Öffnungen, Räume, Treppen, Dach. ' +
+      'ist = Bestand, soll = Planung, aktuell = Stand der Arbeiten. Erster Textblock: Version und offener Vorschlag; zweiter: die Hausdatei selbst.',
+    inputSchema: {
+      type: 'object',
+      properties: { variant: { type: 'string', enum: MODEL_VARIANTS, description: 'ist Bestand, soll Planung, aktuell Stand der Arbeiten' } },
+      required: ['variant'],
+    },
+    run: async (env, auth, input) => {
+      const { sourceText, ...info } = await getModel(env, auth, input.variant);
+      return { content: [{ type: 'text', text: JSON.stringify(info, null, 2) }, ...(sourceText ? [{ type: 'text', text: sourceText }] : [])] };
+    },
+  },
+  {
+    name: 'propose_model',
+    scope: 'model',
+    description:
+      'Lädt eine geänderte Hausdatei als Vorschlag hoch – die ganze Datei, wie get_model sie gibt, nicht nur die Änderung. ' +
+      'Veröffentlicht nicht: die App prüft, baut und zeigt den Vorschlag unter Einstellungen → 3D-Modelle; dort vergibt der Benutzer die Version. ' +
+      'Ein älterer Vorschlag derselben Variante wird ersetzt. version in der Datei unverändert lassen (die App zählt selbst weiter), note kurz beschreiben, was sich ändert.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        variant: { type: 'string', enum: MODEL_VARIANTS, description: 'muss zum Feld variant der Datei passen' },
+        source: { type: 'object', description: 'die vollständige Hausdatei (reno-haus/1) als JSON-Objekt' },
+        note: ref('was sich ändert, ein Satz; erscheint in der App beim Vorschlag'),
+      },
+      required: ['variant', 'source'],
+    },
+    run: (env, auth, input) => proposeModel(env, auth, input.variant, input),
+  },
+  {
+    name: 'withdraw_model_proposal',
+    scope: 'model',
+    description: 'Zieht einen offenen Modell-Vorschlag zurück, bevor er in der App übernommen wurde.',
+    inputSchema: {
+      type: 'object',
+      properties: { variant: { type: 'string', enum: MODEL_VARIANTS } },
+      required: ['variant'],
+    },
+    run: (env, auth, input) => withdrawProposal(env, auth, input.variant),
+  },
 ];
 
 const WRITE_SCOPES = ['costs', 'tasks', 'diary', 'notes', 'contacts'];
@@ -1838,7 +2072,7 @@ export async function mcpMessage(message, auth, env) {
       return rpcResult(id, {
         protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'reno-master', title: 'Reno Master', version: '1.1.0' },
+        serverInfo: { name: 'reno-master', title: 'Reno Master', version: '1.2.0' },
         instructions: MCP_INSTRUCTIONS,
       });
     }
@@ -1859,6 +2093,8 @@ export async function mcpMessage(message, auth, env) {
         if (!toolAllowed(tool, auth)) throw new ApiError(403, 'Dieses Token darf das nicht');
         const input = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
         const result = await tool.run(env, auth, input);
+        // ein Werkzeug darf seine Blöcke selbst liefern (get_model: Angaben + Hausdatei als Text)
+        if (result && Array.isArray(result.content)) return rpcResult(id, { content: result.content });
         return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
       } catch (error) {
         if (!(error instanceof ApiError)) console.error(error);
@@ -1883,8 +2119,13 @@ async function handleMcp(request, url, env, ctx) {
   try {
     const fromPath = url.pathname.startsWith('/mcp/') ? decodeURIComponent(url.pathname.slice('/mcp/'.length)) : '';
     const auth = await authenticate(env, ctx, fromPath || bearer(request));
-    const body = await readBody(request).catch(() => undefined);
-    if (body === undefined) return json(400, rpcError(null, -32700, 'Parse error'));
+    let body;
+    try {
+      body = await readBody(request, MAX_MODEL_BODY_BYTES);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 413) throw error;
+      return json(400, rpcError(null, -32700, 'Parse error'));
+    }
     const messages = Array.isArray(body) ? body : [body];
     const replies = [];
     for (const message of messages) {
