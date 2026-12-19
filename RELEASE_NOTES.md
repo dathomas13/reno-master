@@ -8,6 +8,10 @@ Stichpunkte von je ein bis zwei Zeilen. Keine Begründungen, keine Dateinamen, k
 Testzahlen – das gehört in den Commit. Fehlt eine Version hier, nimmt der Build die
 Commit-Nachricht, und die liest sich im Banner auch so.
 
+## 0.93.1 – Modell-Vorschläge kommen an
+
+- Claude kann geänderte Hausdateien jetzt wirklich als Vorschlag einreichen; vorher lehnte der Server jede ab.
+
 ## 0.93.0 – Hausmodell über Claude ändern
 
 - Claude kann das 3D-Modell über die API abrufen und eine geänderte Fassung als Vorschlag einreichen.

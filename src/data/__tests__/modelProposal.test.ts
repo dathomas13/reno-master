@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/firebase/db', () => ({
@@ -8,6 +9,7 @@ vi.mock('@/firebase/db', () => ({
 
 const { proposalDocId, proposalFromDoc, withNote } = await import('@/data/modelExchange');
 const { proposalDocId: workerDocId, proposalText } = await import('../../../worker/reno-files.js');
+const { prepareImport, parseSource } = await import('@/modules/modelBuild');
 
 /** A house file sent in over the API waits in meta/model-vorschlag-<variant> (PLAN.md 5.14). */
 describe('model proposals', () => {
@@ -35,11 +37,34 @@ describe('model proposals', () => {
   });
 
   it('are refused by the worker when they are no house file of that variant', () => {
-    const house = { format: 'reno-haus/1', variant: 'soll', version: '0.1', floors: [{ id: 'EG' }] };
-    expect(proposalText(house, 'soll').version).toBe('0.1');
+    const text = readFileSync('tools/model/testdata/haus-soll.json', 'utf8');
+    const house = JSON.parse(text) as Record<string, unknown>;
+    expect(proposalText(text, 'soll').version).toBe(house.version);
+    expect(proposalText(house, 'soll').version).toBe(house.version);
+    expect(proposalText(readFileSync('tools/model/testdata/haus-ist.json', 'utf8'), 'ist').version).toBeTruthy();
     expect(() => proposalText(house, 'ist')).toThrow(/variant/);
     expect(() => proposalText({ ...house, format: 'x' }, 'soll')).toThrow(/format/);
-    expect(() => proposalText({ ...house, floors: [] }, 'soll')).toThrow(/floors/);
+    expect(() => proposalText({ ...house, walls: [] }, 'soll')).toThrow(/walls/);
+    expect(() => proposalText({ ...house, rooms: undefined }, 'soll')).toThrow(/rooms/);
     expect(() => proposalText('{', 'soll')).toThrow(/JSON/);
+  });
+
+  it('build like an import when a real house file comes back with a note', () => {
+    for (const variant of ['ist', 'soll'] as const) {
+      const text = readFileSync(`tools/model/testdata/haus-${variant}.json`, 'utf8');
+      const parsed = parseSource(text);
+      expect(parsed.ok).toBe(true);
+      const result = prepareImport({
+        text: withNote(text, 'Test über die API'),
+        base: parsed.ok ? parsed.source : null,
+        version: '9.9',
+        today: '2026-12-19',
+      });
+      expect(result.ok, JSON.stringify(result.ok ? '' : result.errors)).toBe(true);
+      if (result.ok) {
+        expect(result.note).toBe('Test über die API');
+        expect(result.changes.join(' ')).not.toMatch(/Wand|Raum/);
+      }
+    }
   });
 });

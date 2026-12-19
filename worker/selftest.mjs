@@ -382,8 +382,11 @@ check('MCP summarize_costs', !mcpSum.body.result.isError && JSON.parse(mcpSum.bo
 
 // Hausmodell: lesen und als Vorschlag hochladen
 {
-const house = { format: 'reno-haus/1', variant: 'ist', version: '0.27', note: 'Bestand', floors: [{ id: 'EG', z: 0, height: 2500, walls: [] }] };
-put('meta/model-ist', { variant: 'ist', version: '0.27', note: 'Bestand', generatedAt: '2026-09-30', scene: '{"prims":[]}', rooms: null, source: JSON.stringify(house) });
+// eine echte Hausdatei, kein nachgebautes Haus: die Prüfung muss das wirkliche Format durchlassen
+const { readFileSync } = await import('node:fs');
+const houseText = readFileSync(new URL('../tools/model/testdata/haus-ist.json', import.meta.url), 'utf8');
+const house = JSON.parse(houseText);
+put('meta/model-ist', { variant: 'ist', version: '0.27', note: 'Bestand', generatedAt: '2026-09-30', scene: '{"prims":[]}', rooms: null, source: houseText });
 const model = await call('GET', '/api/v1/model/ist', readOnly);
 check('Modell lesen: Version und Hausdatei', model.status === 200 && model.body.version === '0.27' && JSON.parse(model.body.sourceText).format === 'reno-haus/1');
 check('Modell lesen: ohne Szene', model.body.scene === undefined && model.body.proposal === undefined);
@@ -393,21 +396,28 @@ check('Modell ohne Veröffentlichung: 404', (await call('GET', '/api/v1/model/ak
 check('unbekannte Variante: 400', (await call('GET', '/api/v1/model/garten', readOnly)).status === 400);
 check('Modell lesen ohne Leserecht: 403', (await call('GET', '/api/v1/model/ist', `reno_${'K'.repeat(43)}`)).status === 403);
 
-const changed = { ...house, floors: [{ ...house.floors[0], height: 2550 }] };
+const changed = { ...house, walls: house.walls.map((w, i) => (i === 0 ? { ...w, name: `${w.name} geändert` } : w)) };
+check('echte Hausdatei unverändert hochladen: 201', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: houseText })).status === 201);
+check('echte Hausdatei als Objekt hochladen: 201', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: house })).status === 201);
+const soll = readFileSync(new URL('../tools/model/testdata/haus-soll.json', import.meta.url), 'utf8');
+check('echte Planungsdatei hochladen: 201', (await call('PUT', '/api/v1/model/soll/proposal', fullToken, { source: soll })).status === 201);
+check('Hausdatei ohne Wände: 400', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: { ...house, walls: [] } })).status === 400);
+await call('DELETE', '/api/v1/model/soll/proposal', fullToken);
+await call('DELETE', '/api/v1/model/ist/proposal', fullToken);
 check('Vorschlag ohne Modellrecht: 403', (await call('PUT', '/api/v1/model/ist/proposal', readOnly, { source: changed })).status === 403);
 check('Vorschlag mit falscher Variante: 400', (await call('PUT', '/api/v1/model/soll/proposal', fullToken, { source: changed })).status === 400);
 check('Vorschlag ohne Format: 400', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: { ...changed, format: 'x' } })).status === 400);
 check('Vorschlag aus kaputtem Text: 400', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: '{kaputt' })).status === 400);
 const proposed = await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: changed, note: 'EG höher' });
 const proposal = decodeFields(docs.get('meta/model-vorschlag-ist').fields);
-check('Vorschlag ablegen: 201', proposed.status === 201 && proposed.body.replaced === false && proposed.body.published === '0.27');
-check('Vorschlag steht mit Text, Notiz und Herkunft', JSON.parse(proposal.source).floors[0].height === 2550 && proposal.note === 'EG höher' && proposal.createdVia === 'api:t1' && typeof proposal.proposedAt === 'string');
-check('Vorschlag fasst das veröffentlichte Modell nicht an', JSON.parse(decodeFields(docs.get('meta/model-ist').fields).source).floors[0].height === 2500);
+check('Vorschlag ablegen: 201', proposed.status === 201 && proposed.body.replaced === false && proposed.body.published === house.version);
+check('Vorschlag steht mit Text, Notiz und Herkunft', JSON.parse(proposal.source).walls[0].name.endsWith('geändert') && proposal.note === 'EG höher' && proposal.createdVia === 'api:t1' && typeof proposal.proposedAt === 'string');
+check('Vorschlag fasst das veröffentlichte Modell nicht an', decodeFields(docs.get('meta/model-ist').fields).source === houseText);
 check('Modell lesen nennt den offenen Vorschlag', (await call('GET', '/api/v1/model/ist', readOnly)).body.proposal.note === 'EG höher');
 const again = await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: JSON.stringify({ ...changed, version: '0.20' }) });
 check('zweiter Vorschlag ersetzt und warnt bei alter Basis', again.body.replaced === true && again.body.warnings.length === 1);
 check('Hausdatei als Text bleibt wörtlich', decodeFields(docs.get('meta/model-vorschlag-ist').fields).source === JSON.stringify({ ...changed, version: '0.20' }));
-const big = { ...changed, floors: [{ ...changed.floors[0], note: 'x'.repeat(100 * 1024) }] };
+const big = { ...changed, note: 'x'.repeat(100 * 1024) };
 check('Hausdatei über 64 KB geht durch', (await call('PUT', '/api/v1/model/ist/proposal', fullToken, { source: big })).status === 201);
 
 const mcpModel = await rpc(readOnly, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'get_model', arguments: { variant: 'ist' } } });

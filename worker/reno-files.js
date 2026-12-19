@@ -1566,7 +1566,10 @@ export function proposalText(source, variant) {
   if (parsed.variant !== variant) {
     throw new ApiError(400, `source: die Datei ist variant "${parsed.variant}", hochgeladen wird für "${variant}"`);
   }
-  if (!Array.isArray(parsed.floors) || parsed.floors.length === 0) throw new ApiError(400, 'source: floors fehlt oder ist leer');
+  // die Geschosse stehen je Wand und Raum (floor), eine Liste auf oberster Ebene gibt es nicht
+  if (!Array.isArray(parsed.walls) || parsed.walls.length === 0) throw new ApiError(400, 'source: walls fehlt oder ist leer');
+  if (!Array.isArray(parsed.rooms)) throw new ApiError(400, 'source: rooms fehlt');
+  if (!parsed.params || typeof parsed.params !== 'object' || Array.isArray(parsed.params)) throw new ApiError(400, 'source: params fehlt');
   if (text.length > MAX_MODEL_BODY_BYTES) throw new ApiError(413, 'source: die Hausdatei ist zu groß');
   return { text, version: typeof parsed.version === 'string' ? parsed.version : '' };
 }
