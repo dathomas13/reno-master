@@ -210,6 +210,13 @@ Steht:
   der Workflow *Worker* ihn nach bestandenem Selbsttest mit `wrangler` bereit
   (`worker/wrangler.toml`, Secrets `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`). Niemand
   muss mehr etwas ins Dashboard kopieren. Variablen dort bleiben (`keep_vars`), Secrets auch.
+- **Hausmodell über die API** (0.90.0): `get_model` / `reno.py model get ist -o haus-ist.json`
+  gibt die veröffentlichte Hausdatei; `propose_model` / `reno.py model propose <datei> --note …`
+  (Token-Recht `model`) legt sie als **Vorschlag** in `meta/model-vorschlag-<variante>` ab.
+  Veröffentlicht wird weiter nur in der App (Einstellungen → 3D-Modelle → „Vorschlag prüfen“),
+  mit demselben Builder, derselben Prüfung und Versionsvergabe wie beim Import (`PLAN.md` 5.14).
+  Eine Modelländerung aus dem Chat geht damit ohne Export-ZIP: holen, ändern, mit den
+  Python-Werkzeugen prüfen (`RENO_HAUS_DIR`), vorschlagen.
 
 Offen:
 

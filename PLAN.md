@@ -326,7 +326,7 @@ Geschoss, Maß 0, gelöschtes Modell), lässt `parseFurnitureDoc` Stück für St
 { tokens: { [id]: { name: string            // zum Wiedererkennen, z. B. "Claude-App"
                     hash: string            // SHA-256 des Tokens, hex – das Token selbst steht nirgends
                     hint: string            // "reno_AbCd…", die ersten Zeichen für die Liste
-                    scopes: ('costs'|'tasks'|'diary'|'notes'|'contacts'|'read')[]
+                    scopes: ('costs'|'tasks'|'diary'|'notes'|'contacts'|'read'|'model')[]
                     createdAt: string       // ISO UTC
                     createdBy: string       // E-Mail des Besitzers, klein
                     expiresAt?: string      // ISO UTC, fehlt = unbegrenzt
@@ -346,6 +346,20 @@ gespeichert wird die Planungs-id. Dazu Kontakte und Gespräche (`contactLogs`), 
 Tag, der schon einen hat, wird angehängt (5.1: „Eintrag für heute“ ist ein Singleton). Der Worker trägt eine Kopie
 der Startwerte der Auswahllisten; `src/data/__tests__/apiWorker.test.ts` hält sie gleich mit `options.ts`.
 Map-Einträge wie in 5.13, keine neue Regel nötig.
+
+**Hausmodell über die API** (0.90.0): `GET /api/v1/model/<variante>` (Recht `read`, MCP `get_model`) gibt die
+Hausdatei aus `meta/model-<variante>` mit Version und Notiz, ohne Szene. Hochladen (`PUT …/model/<variante>/proposal`,
+Recht `model`, MCP `propose_model`) **veröffentlicht nicht**, sondern legt einen Vorschlag ab:
+```ts
+// meta/model-vorschlag-<variante>, je Variante höchstens einer; ein neuer ersetzt den alten
+{ variant, source: string /* Hausdatei als Text */, note, basedOn /* version der Datei */,
+  baseVersion /* damals veröffentlicht */, proposedBy /* Token-Name */, proposedAt, createdVia: 'api:<id>' }
+```
+Der Worker prüft nur JSON, `format`, `variant` und Größe. Die App zeigt den Vorschlag unter Einstellungen →
+3D-Modelle; „Vorschlag prüfen“ läuft durch denselben Weg wie „Modell importieren“ (`prepareModelImport`: Prüfung,
+Änderungsliste, 3D-Vorschau, Version = höchste bekannte + 1), die Notiz des Vorschlags wird zur Notiz der Datei.
+Veröffentlichen löscht den Vorschlag. So bleibt ein Builder (`src/modules/modelBuild`), und kein Token kann allen
+Geräten ein Modell schicken, das niemand gesehen hat.
 
 ---
 

@@ -114,6 +114,13 @@ sammelt die Änderungen als Entwurf und veröffentlicht sie über denselben Weg 
 importieren“, mit Änderungsbericht und neuer Versionsnummer. Ein umbenannter Bestandsraum
 wird auch in `haus-aktuell` umbenannt, wenn die id dort vorkommt.
 
+**Dritter Weg: Vorschlag über die API.** Claude (oder ein Skript) holt die Hausdatei mit
+`get_model` bzw. `python3 tools/api/reno.py model get ist -o haus-ist.json`, ändert sie und
+reicht sie mit `propose_model` bzw. `reno.py model propose haus-ist.json --note "…"` ein.
+Das veröffentlicht nichts: der Vorschlag steht in `meta/model-vorschlag-<variante>` und
+erscheint unter Einstellungen → 3D-Modelle, wo er wie ein Import geprüft, angesehen und per
+Knopf veröffentlicht wird (`PLAN.md` 5.14, `worker/README.md`).
+
 Der Umzug in die Datenbank ist abgeschlossen (Ist v0.27, Soll 0.0); die Einmal-Knöpfe
 dafür sind wieder ausgebaut.
 

@@ -25,6 +25,8 @@ import {
 import { compareVersions, VARIANT_LABEL, VARIANTS, type Variant } from './modelRelease';
 import { activeRelease, clearPreview, loadSource, setPreview } from './models';
 import { publishModel, syncAllModels, syncModel } from './modelSync';
+import { removeDoc, watchDoc } from '@/firebase/db';
+import { COL } from './types';
 import type { RoomDoc, SceneDoc } from '@/modules/viewer3d/houseScene';
 
 
@@ -106,6 +108,99 @@ export interface PreparedImport {
   result: ImportResult;
   /** the house file in use before, when the imported one changes nothing */
   unchanged: boolean;
+  /** set when the file came in as a proposal over the API; publishing clears it */
+  proposal?: Variant;
+}
+
+/**
+ * A house file sent in over the API (worker: propose_model, PUT /api/v1/model/<v>/proposal).
+ * It waits in meta/model-vorschlag-<variant> until someone checks it here; the worker never
+ * publishes, so the build, the change list and the version stay with the app.
+ */
+export interface ModelProposal {
+  variant: Variant;
+  source: string;
+  note: string;
+  /** the version the file says it is based on */
+  basedOn: string;
+  /** the version that was published when it came in */
+  baseVersion: string;
+  proposedBy: string;
+  /** ISO time, or null while the server time is still pending */
+  proposedAt: string | null;
+}
+
+export function proposalDocId(variant: Variant): string {
+  return `model-vorschlag-${variant}`;
+}
+
+function toIso(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  if (value && typeof (value as { toDate?: unknown }).toDate === 'function') {
+    return (value as { toDate: () => Date }).toDate().toISOString();
+  }
+  return null;
+}
+
+export function proposalFromDoc(variant: Variant, raw: Record<string, unknown> | null): ModelProposal | null {
+  if (!raw || typeof raw.source !== 'string' || raw.source === '') return null;
+  const text = (key: string) => (typeof raw[key] === 'string' ? (raw[key] as string) : '');
+  return {
+    variant,
+    source: raw.source,
+    note: text('note'),
+    basedOn: text('basedOn'),
+    baseVersion: text('baseVersion'),
+    proposedBy: text('proposedBy'),
+    proposedAt: toIso(raw.proposedAt),
+  };
+}
+
+/** the open proposals of every variant, live */
+export function watchModelProposals(onData: (proposals: ModelProposal[]) => void): () => void {
+  const current = new Map<Variant, ModelProposal | null>();
+  const emit = () => onData(VARIANTS.map((variant) => current.get(variant)).filter((p): p is ModelProposal => !!p));
+  const stops = VARIANTS.map((variant) =>
+    watchDoc<Record<string, unknown>>(
+      COL.meta,
+      proposalDocId(variant),
+      (raw) => {
+        current.set(variant, proposalFromDoc(variant, raw));
+        emit();
+      },
+      () => {
+        current.set(variant, null);
+        emit();
+      },
+    ),
+  );
+  return () => stops.forEach((stop) => stop());
+}
+
+export function discardProposal(variant: Variant): Promise<void> {
+  return removeDoc(COL.meta, proposalDocId(variant));
+}
+
+/**
+ * The note sent with a proposal goes into the file, so scene, house file and release all
+ * say the same - otherwise the file would still carry the note of the version it came from.
+ */
+export function withNote(text: string, note: string): string {
+  if (!note.trim()) return text;
+  try {
+    const raw = JSON.parse(text.replace(/^\uFEFF/, '')) as Record<string, unknown>;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return text;
+    return JSON.stringify({ ...raw, note: note.trim() }, null, 2);
+  } catch {
+    return text;
+  }
+}
+
+/** checks and builds a proposal exactly like an imported file */
+export async function prepareProposal(proposal: ModelProposal): Promise<PreparedImport> {
+  const label = `Vorschlag${proposal.proposedBy ? ` von ${proposal.proposedBy}` : ''}`;
+  const prepared = await prepareModelImport(label, withNote(proposal.source, proposal.note));
+  return { ...prepared, proposal: proposal.variant };
 }
 
 /**
@@ -192,4 +287,11 @@ export async function publishImport(result: Extract<ImportResult, { ok: true }>)
   });
   clearPreview(result.variant);
   await syncAllModels();
+}
+
+/** publishes and, for a proposal, clears it - offline the removal waits in the queue */
+export async function publishPrepared(item: PreparedImport, result: Extract<ImportResult, { ok: true }>): Promise<void> {
+  await publishImport(result);
+  // not awaited: offline the delete waits in the Firestore queue and would never resolve
+  if (item.proposal) void discardProposal(item.proposal).catch(() => undefined);
 }

@@ -8,6 +8,12 @@ Stichpunkte von je ein bis zwei Zeilen. Keine Begründungen, keine Dateinamen, k
 Testzahlen – das gehört in den Commit. Fehlt eine Version hier, nimmt der Build die
 Commit-Nachricht, und die liest sich im Banner auch so.
 
+## 0.90.0 – Hausmodell über Claude ändern
+
+- Claude kann das 3D-Modell über die API abrufen und eine geänderte Fassung als Vorschlag einreichen.
+- Vorschläge stehen unter Einstellungen → 3D-Modelle: prüfen, im 3D ansehen, dann veröffentlichen oder verwerfen.
+- Neues Token-Recht „Hausmodell vorschlagen“; bestehende Tokens bekommen es erst, wenn du es anhakst.
+
 ## 0.89.1 – Wartung
 
 - Neue Funktionen für Claude kommen künftig von selbst an, ohne Umweg über Cloudflare.
