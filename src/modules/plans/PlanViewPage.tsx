@@ -6,7 +6,8 @@ import { ZoomPan } from '@/components/ZoomPan';
 import { PdfViewer } from '@/components/PdfViewer';
 import { useCollection } from '@/data/hooks';
 import { COL, type Plan } from '@/data/types';
-import { loadPlanSvg, loadRooms, modelPlans, MODEL_EVENT, type Variant } from '@/data/models';
+import { loadPlanSvg, loadRooms, modelPlans, MODEL_EVENT, previewOf, type Variant } from '@/data/models';
+import { showPlan } from '@/data/modelDrafts';
 import { resolveFileUrl } from '@/offline/fileUrls';
 import { RoomPanel } from '@/modules/viewer3d/RoomPanel';
 import type { Room } from '@/modules/viewer3d/houseScene';
@@ -95,12 +96,16 @@ export default function PlanViewPage() {
     );
   }
 
+  // a variant of the Plan shown in place of it (chosen in 3D); modelKey re-renders on a change
+  const variantShown = svg && plan.variant === 'soll' ? previewOf('soll')?.draft ?? null : null;
+  const title = variantShown ? `${plan.title} · ${variantShown.name}` : plan.title;
+
   // the bottom navigation stays on the phone, so the plan ends above it - otherwise the
   // room panel and the lower edge of the drawing sit underneath the bar
   return (
     <div className="h-[calc(100dvh-64px-env(safe-area-inset-bottom))] md:h-screen flex flex-col">
       <TopBar
-        title={plan.title}
+        title={title}
         back="/plaene"
         action={
           svg ? (
@@ -111,7 +116,13 @@ export default function PlanViewPage() {
           ) : undefined
         }
       />
-      {svg && <PlanPdfSheet open={pdfOpen} onClose={() => setPdfOpen(false)} svg={svg} title={plan.title} />}
+      {svg && <PlanPdfSheet open={pdfOpen} onClose={() => setPdfOpen(false)} svg={svg} title={title} />}
+      {variantShown && (
+        <div className="flex items-center gap-2 px-3 py-1.5 text-xs bg-accent/15 border-b border-accent/40">
+          <span className="flex-1 min-w-0 truncate">Variante „{variantShown.name}“</span>
+          <button type="button" className="underline shrink-0 min-h-8" onClick={showPlan}>zum Plan</button>
+        </div>
+      )}
       <div className="flex-1 min-h-0 relative bg-bg">
         {svg && (
           <ZoomPan className="w-full h-full">

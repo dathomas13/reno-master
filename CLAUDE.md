@@ -190,6 +190,12 @@ Steht:
 - **Grundrisse als PDF** (0.92.0): Plan öffnen → „PDF“, maßstäblich auf A4–A1 (`modules/plans/planPdf.ts`,
   eigener Vektor-Schreiber ohne Bibliothek). Neue Klassen in `plansSvg.ts` dort in `SHAPE_STYLES`/`TEXT_STYLES`
   nachtragen, sonst fehlen sie im PDF – der Test meldet es. Details in `PLAN.md` 8.4.
+- **Varianten des Plans** (0.94.0): Alternativen zum Soll-Modell wie „Vorschlag Papa“, je ein Dokument
+  `meta/modell-variante-<id>` mit eigener Hausdatei und dem Plan, von dem sie ausging. Drei-Wege-Abgleich in
+  beide Richtungen (`src/modules/modelBuild/merge.ts`, Konflikte entscheidet der Mensch), Umschalten im 3D mit
+  einem zweiten Tipp auf „Plan“, Verwaltung unter Einstellungen → 3D-Modelle. Nie veröffentlicht, keine
+  Modellversion, keine Raumzuordnung. Claude liest und speichert sie über `list_model_drafts`,
+  `get_model` mit `draft` und `save_model_draft`. Details in `PLAN.md` 5.16.
 - `public/img/nordansicht.jpg` liegt im Repo.
 - Das Bautagebuch ist vollständig in der App. Einträge entstehen dort oder über die API
   (nächster Punkt); einen Datei-Import von außen gibt es nicht mehr.

@@ -1670,6 +1670,162 @@ async function withdrawProposal(env, auth, variantInput) {
   return { ok: true, variant, deleted: true };
 }
 
+// ------------------------------------------------ Varianten des Plans
+//
+// Eine Variante ist eine Alternative zum Plan (z. B. „Vorschlag Papa“), die in der App
+// umgeschaltet, mit dem Plan abgeglichen und in ihn übernommen wird (src/data/modelDrafts.ts,
+// PLAN.md 5.16). Je Variante ein Dokument meta/modell-variante-<id> mit ihrer Hausdatei
+// (`source`) und der des Plans, von dem sie zuletzt ausging (`base`) – das braucht der
+// Drei-Wege-Abgleich in der App. Eine Variante ist nie veröffentlicht; sie zu speichern
+// schreibt also direkt, ohne Vorschlag. Zusammenführen kann nur die App.
+
+export const DRAFT_KIND = 'model-draft';
+const DRAFT_PREFIX = 'modell-variante-';
+
+/** dieselbe Hausdatei, wenn man Version, Notiz und Datum weglässt (wie sameHouse in der App) */
+export function sameHouseText(a, b) {
+  const canon = (v) => {
+    if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
+    if (v && typeof v === 'object') {
+      return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
+    }
+    return JSON.stringify(v);
+  };
+  const strip = (text) => {
+    try {
+      const raw = JSON.parse(String(text).replace(/^\uFEFF/, ''));
+      return canon({ ...raw, version: undefined, note: undefined, generatedAt: undefined });
+    } catch {
+      return String(text);
+    }
+  };
+  return strip(a) === strip(b);
+}
+
+async function loadDrafts(env) {
+  return firestoreQuery(env, {
+    from: [{ collectionId: 'meta' }],
+    where: { fieldFilter: { field: { fieldPath: 'kind' }, op: 'EQUAL', value: encodeValue(DRAFT_KIND) } },
+    limit: 100,
+  });
+}
+
+/** eine Variante über ihre id oder ihren Namen (Groß/klein egal) */
+function findDraft(drafts, ref) {
+  const want = String(ref ?? '').trim();
+  if (!want) return null;
+  return drafts.find((d) => d.id === want || d.id === `${DRAFT_PREFIX}${want}`)
+    ?? drafts.find((d) => fold(String(d.name ?? '')) === fold(want)) ?? null;
+}
+
+function draftSummary(draft, plan) {
+  const behind = plan?.source ? !sameHouseText(draft.base || draft.source, plan.source) : undefined;
+  return withoutUndefined({
+    id: draft.id,
+    name: draft.name,
+    note: draft.note || undefined,
+    baseVersion: draft.baseVersion || undefined,
+    planChanged: behind,
+    mergedVersion: draft.mergedVersion || undefined,
+    updatedAt: typeof draft.updatedAt === 'string' ? draft.updatedAt : undefined,
+    updatedBy: draft.updatedBy || undefined,
+  });
+}
+
+async function listModelDrafts(env, auth) {
+  requireScope(auth, 'read');
+  const [drafts, plan] = await Promise.all([loadDrafts(env), firestoreGetMasked(env, 'meta/model-soll', ['version', 'source'])]);
+  return {
+    plan: plan?.version ? String(plan.version) : undefined,
+    drafts: drafts
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'de'))
+      .map((draft) => draftSummary(draft, plan)),
+  };
+}
+
+/** die Hausdatei einer Variante, wie getModel die des Plans */
+async function getModelDraft(env, auth, ref) {
+  requireScope(auth, 'read');
+  const [drafts, plan] = await Promise.all([loadDrafts(env), firestoreGetMasked(env, 'meta/model-soll', ['version', 'source'])]);
+  const draft = findDraft(drafts, ref);
+  if (!draft) {
+    const names = drafts.map((d) => d.name).join(', ');
+    throw new ApiError(404, `Keine Variante „${ref}“${names ? ` (vorhanden: ${names})` : ''}`);
+  }
+  return {
+    variant: 'soll',
+    draft: draftSummary(draft, plan),
+    published: plan?.version ? String(plan.version) : undefined,
+    sourceText: String(draft.source ?? ''),
+    link: `${String(env.APP_URL || DEFAULT_APP_URL).replace(/\/?$/, '/')}#/einstellungen#varianten`,
+  };
+}
+
+/**
+ * Speichert die Hausdatei einer Variante. Gibt es sie (id oder Name), bekommt sie die neue
+ * Datei und behält ihren Ausgangsstand; sonst entsteht sie neu als Abzweig vom
+ * veröffentlichten Plan.
+ */
+async function saveModelDraft(env, auth, input) {
+  requireScope(auth, 'model');
+  const body = asObject(input);
+  const { text } = proposalText(body.source, 'soll');
+  const ref = String(body.draft ?? body.name ?? '').trim();
+  if (!ref) throw new ApiError(400, 'draft: Name oder id der Variante');
+  const note = body.note === undefined || body.note === null ? undefined : String(body.note).trim().slice(0, 500);
+  const [drafts, plan] = await Promise.all([loadDrafts(env), firestoreGetMasked(env, 'meta/model-soll', ['version', 'source'])]);
+  const existing = findDraft(drafts, ref);
+  const link = `${String(env.APP_URL || DEFAULT_APP_URL).replace(/\/?$/, '/')}#/einstellungen#varianten`;
+  if (existing) {
+    await firestoreCommit(env, [
+      {
+        update: {
+          name: docName(env, `meta/${existing.id}`),
+          fields: encodeFields(withoutUndefined({ source: text, note, mergedVersion: '', updatedBy: auth.owner, updatedVia: `api:${auth.id}` })),
+        },
+        updateMask: { fieldPaths: ['source', 'mergedVersion', 'updatedBy', 'updatedVia', ...(note === undefined ? [] : ['note'])] },
+        updateTransforms: [SERVER_TIME('updatedAt')],
+        currentDocument: { exists: true },
+      },
+    ]);
+    return { ok: true, id: existing.id, name: existing.name, created: false, baseVersion: existing.baseVersion || undefined, link };
+  }
+  if (!plan?.source) throw new ApiError(409, 'Es gibt noch keinen veröffentlichten Plan mit Hausdatei, von dem eine Variante abzweigen könnte');
+  const name = String(body.name ?? body.draft).trim().slice(0, 80);
+  const id = `${DRAFT_PREFIX}${newDocId()}`;
+  const record = {
+    id,
+    kind: DRAFT_KIND,
+    variant: 'soll',
+    name,
+    note: note ?? '',
+    source: text,
+    base: String(plan.source),
+    baseVersion: String(plan.version ?? ''),
+    mergedVersion: '',
+    createdBy: auth.owner,
+    updatedBy: auth.owner,
+    createdVia: `api:${auth.id}`,
+  };
+  await firestoreCommit(env, [
+    {
+      update: { name: docName(env, `meta/${id}`), fields: encodeFields(record) },
+      updateTransforms: [SERVER_TIME('createdAt'), SERVER_TIME('updatedAt')],
+      currentDocument: { exists: false },
+    },
+  ]);
+  const warnings = [];
+  try {
+    const version = JSON.parse(text).version;
+    if (version && plan.version && String(version) !== String(plan.version)) {
+      warnings.push(`Die Datei beruht auf v${version}, der Plan ist v${plan.version}. Die Variante zweigt von v${plan.version} ab; was die Datei davon nicht enthält, zählt als von ihr geändert.`);
+    }
+  } catch {
+    // proposalText hat den Text schon geprüft
+  }
+  return withoutUndefined({ ok: true, id, name, created: true, baseVersion: record.baseVersion, warnings: warnings.length ? warnings : undefined, link });
+}
+
 // ------------------------------------------------ REST: /api/v1/…
 
 async function readBody(request, limit = MAX_BODY_BYTES) {
@@ -1710,6 +1866,15 @@ async function handleApi(request, url, env, ctx) {
     }
     if (collection === 'search' && parts.length === 1 && method === 'GET') {
       return json(200, await searchEntries(env, auth, params));
+    }
+    if (collection === 'model' && id === 'drafts' && parts.length === 2 && method === 'GET') {
+      return json(200, await listModelDrafts(env, auth));
+    }
+    if (collection === 'model' && id === 'drafts' && parts.length === 3 && method === 'GET') {
+      return json(200, await getModelDraft(env, auth, action));
+    }
+    if (collection === 'model' && id === 'drafts' && parts.length === 3 && (method === 'PUT' || method === 'POST')) {
+      return json(200, await saveModelDraft(env, auth, { ...(await readBody(request, MAX_MODEL_BODY_BYTES)), draft: action }));
     }
     if (collection === 'model' && parts.length === 2 && method === 'GET') {
       return json(200, await getModel(env, auth, id));
@@ -1764,6 +1929,8 @@ const MCP_INSTRUCTIONS = [
   'Fragen nach Ausgaben mit summarize_costs beantworten, nicht durch eigenes Zusammenzählen; Fragen nach früheren Ereignissen mit search.',
   'Das 3D-Modell: get_model gibt die Hausdatei (Format reno-haus/1) einer Variante; geändert wird sie ganz zurückgegeben mit propose_model.',
   'Ein Vorschlag ist noch nicht veröffentlicht: die App baut, prüft und zeigt ihn, veröffentlicht wird dort per Knopf. Das dem Benutzer so sagen.',
+  'Varianten des Plans (z. B. „Vorschlag Papa“) sind Alternativen zum Vergleichen: list_model_drafts zeigt sie, get_model mit draft gibt ihre Hausdatei, save_model_draft speichert eine geänderte ganz zurück oder legt eine neue an (Abzweig vom Plan).',
+  'Eine Variante zu speichern veröffentlicht nichts. Umschalten, Änderungen des Plans übernehmen und eine Variante in den Plan übernehmen geht in der App (3D: zweiter Tipp auf „Plan“; Einstellungen → 3D-Modelle → Varianten des Plans).',
 ].join(' ');
 
 const ref = (description) => ({ type: 'string', description });
@@ -2005,10 +2172,17 @@ const MCP_TOOLS = [
       'ist = Bestand, soll = Planung, aktuell = Stand der Arbeiten. Erster Textblock: Version und offener Vorschlag; zweiter: die Hausdatei selbst.',
     inputSchema: {
       type: 'object',
-      properties: { variant: { type: 'string', enum: MODEL_VARIANTS, description: 'ist Bestand, soll Planung, aktuell Stand der Arbeiten' } },
+      properties: {
+        variant: { type: 'string', enum: MODEL_VARIANTS, description: 'ist Bestand, soll Planung, aktuell Stand der Arbeiten' },
+        draft: ref('nur für soll: Name oder id einer Variante des Plans (list_model_drafts); dann deren Hausdatei statt der veröffentlichten'),
+      },
       required: ['variant'],
     },
     run: async (env, auth, input) => {
+      if (input.draft) {
+        const { sourceText: draftText, ...draftInfo } = await getModelDraft(env, auth, input.draft);
+        return { content: [{ type: 'text', text: JSON.stringify(draftInfo, null, 2) }, { type: 'text', text: draftText }] };
+      }
       const { sourceText, ...info } = await getModel(env, auth, input.variant);
       return { content: [{ type: 'text', text: JSON.stringify(info, null, 2) }, ...(sourceText ? [{ type: 'text', text: sourceText }] : [])] };
     },
@@ -2030,6 +2204,31 @@ const MCP_TOOLS = [
       required: ['variant', 'source'],
     },
     run: (env, auth, input) => proposeModel(env, auth, input.variant, input),
+  },
+  {
+    name: 'list_model_drafts',
+    scope: 'read',
+    description: 'Listet die Varianten des Plans (Alternativen wie „Vorschlag Papa“) mit Ausgangsversion und ob sich der Plan seither geändert hat.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (env, auth) => listModelDrafts(env, auth),
+  },
+  {
+    name: 'save_model_draft',
+    scope: 'model',
+    description:
+      'Speichert die vollständige Hausdatei (reno-haus/1, variant soll) einer Variante des Plans. Gibt es die Variante (Name oder id), wird ihre Datei ersetzt; ' +
+      'sonst entsteht sie neu als Abzweig vom veröffentlichten Plan. Für eine bestehende Variante vorher get_model mit draft holen und nur darin ändern. ' +
+      'Veröffentlicht nichts; ansehen, umschalten und in den Plan übernehmen geht in der App.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        draft: ref('Name oder id der Variante, z. B. „Vorschlag Papa“; neu angelegt, wenn es sie nicht gibt'),
+        source: { type: 'object', description: 'die vollständige Hausdatei (reno-haus/1, variant soll) als JSON-Objekt' },
+        note: ref('worum es in der Variante geht, ein Satz; ohne bleibt die bisherige Beschreibung'),
+      },
+      required: ['draft', 'source'],
+    },
+    run: (env, auth, input) => saveModelDraft(env, auth, input),
   },
   {
     name: 'withdraw_model_proposal',

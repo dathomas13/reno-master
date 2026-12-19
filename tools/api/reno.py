@@ -29,6 +29,9 @@ Braucht zwei Umgebungsvariablen:
   python3 tools/api/reno.py model get ist -o haus-ist.json       # Hausdatei des Bestands (soll: Planung)
   python3 tools/api/reno.py model propose haus-ist.json --note "EG-Wand verschoben"
   python3 tools/api/reno.py model withdraw ist                   # offenen Vorschlag zurückziehen
+  python3 tools/api/reno.py model drafts                         # Varianten des Plans
+  python3 tools/api/reno.py model get soll --draft "Vorschlag Papa" -o papa.json
+  python3 tools/api/reno.py model save-draft "Vorschlag Papa" papa.json --note "Tür 50 cm weiter"
 
 Ein Modell-Vorschlag ist nicht veröffentlicht: die App prüft und baut ihn unter
 Einstellungen → 3D-Modelle, dort wird er per Knopf zur neuen Version.
@@ -81,8 +84,20 @@ def call(method: str, path: str, body: dict | None = None):
 
 
 def run_model(args) -> dict:
+    if args.action == "drafts":
+        return call("GET", "/model/drafts")
+    if args.action == "save-draft":
+        raw = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
+        body = {"source": raw}
+        if args.note:
+            body["note"] = args.note
+        return call("PUT", f"/model/drafts/{urllib.parse.quote(args.name, safe='')}", body)
     if args.action == "get":
-        result = call("GET", f"/model/{args.variant}")
+        draft = getattr(args, "draft", None)
+        if draft and args.variant != "soll":
+            sys.exit("Varianten gibt es nur für den Plan (soll).")
+        path = f"/model/drafts/{urllib.parse.quote(draft, safe='')}" if draft else f"/model/{args.variant}"
+        result = call("GET", path)
         text = result.pop("sourceText", None)
         if args.output:
             if text is None:
@@ -144,6 +159,12 @@ def main() -> None:
     model_get = model_sub.add_parser("get", help="veröffentlichte Hausdatei holen")
     model_get.add_argument("variant", choices=VARIANTS)
     model_get.add_argument("-o", "--output", help="Hausdatei in diese Datei schreiben (sonst nur die Angaben)")
+    model_get.add_argument("--draft", help="nur soll: Name oder id einer Variante des Plans statt des veröffentlichten")
+    model_sub.add_parser("drafts", help="Varianten des Plans auflisten")
+    model_save = model_sub.add_parser("save-draft", help="Hausdatei einer Variante speichern (neu, wenn es den Namen nicht gibt)")
+    model_save.add_argument("name", help="Name oder id der Variante, z. B. \"Vorschlag Papa\"")
+    model_save.add_argument("file", help="die Hausdatei (variant soll), oder - für stdin")
+    model_save.add_argument("--note", help="worum es in der Variante geht")
     model_propose = model_sub.add_parser("propose", help="geänderte Hausdatei als Vorschlag hochladen")
     model_propose.add_argument("file", help="die Hausdatei, oder - für stdin")
     model_propose.add_argument("--note", help="was sich ändert, ein Satz")

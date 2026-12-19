@@ -301,9 +301,9 @@ const init = await rpc(fullToken, { jsonrpc: '2.0', id: 1, method: 'initialize',
 check('MCP initialize', init.body.result.protocolVersion === '2025-06-18' && init.body.result.capabilities.tools);
 check('MCP Benachrichtigung: 202 ohne Antwort', (await rpc(fullToken, { jsonrpc: '2.0', method: 'notifications/initialized' })).status === 202);
 const tools = await rpc(fullToken, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
-check('MCP: alle Werkzeuge für das volle Token', tools.body.result.tools.length === 16);
+check('MCP: alle Werkzeuge für das volle Token', tools.body.result.tools.length === 18);
 const readTools = await rpc(readOnly, { jsonrpc: '2.0', id: 3, method: 'tools/list' });
-check('MCP: Lese-Token sieht nur Katalog und Lesen', readTools.body.result.tools.map((t) => t.name).join() === 'get_catalog,list_entries,search,summarize_costs,get_model');
+check('MCP: Lese-Token sieht nur Katalog und Lesen', readTools.body.result.tools.map((t) => t.name).join() === 'get_catalog,list_entries,search,summarize_costs,get_model,list_model_drafts');
 const viaPath = await rpc('', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'create_cost', arguments: { amountGross: 12.4, vendor: 'Hornbach', description: 'Schrauben', category: 'werkzeug' } } }, `/mcp/${fullToken}`);
 const created = JSON.parse(viaPath.body.result.content[0].text);
 check('MCP mit Token im Pfad: Kosten angelegt', !viaPath.body.result.isError && decodeFields(docs.get(`costs/${created.id}`).fields).amountGross === 12.4);
@@ -429,6 +429,40 @@ check('MCP propose_model', !mcpPropose.body.result.isError && decodeFields(docs.
 const withdrawn = await call('DELETE', '/api/v1/model/ist/proposal', fullToken);
 check('Vorschlag zurückziehen', withdrawn.body.deleted === true && !docs.has('meta/model-vorschlag-ist'));
 check('Zurückziehen ohne Vorschlag ist kein Fehler', (await call('DELETE', '/api/v1/model/ist/proposal', fullToken)).body.deleted === false);
+
+// Varianten des Plans: lesen, anlegen, ändern – nie veröffentlichen
+put('meta/model-soll', { variant: 'soll', version: '0.0.24', note: 'Plan', generatedAt: '2026-09-30', scene: '{"prims":[]}', rooms: null, source: soll });
+const sollHouse = JSON.parse(soll);
+const papa = { ...sollHouse, walls: sollHouse.walls.map((w, i) => (i === 0 ? { ...w, name: `${w.name} Papa` } : w)) };
+check('Varianten: anfangs keine', (await call('GET', '/api/v1/model/drafts', readOnly)).body.drafts.length === 0);
+const made = await call('PUT', `/api/v1/model/drafts/${encodeURIComponent('Vorschlag Papa')}`, fullToken, { source: papa, note: 'Tür links' });
+check('Variante anlegen', made.status === 200 && made.body.created === true && made.body.baseVersion === '0.0.24' && made.body.id.startsWith('modell-variante-'));
+const madeDoc = decodeFields(docs.get(`meta/${made.body.id}`).fields);
+check('Variante steht mit Ausgangsstand und Herkunft', madeDoc.kind === 'model-draft' && madeDoc.base === soll && madeDoc.name === 'Vorschlag Papa'
+  && JSON.parse(madeDoc.source).walls[0].name.endsWith('Papa') && madeDoc.createdVia === 'api:t1' && madeDoc.note === 'Tür links');
+check('Variante fasst den Plan nicht an', decodeFields(docs.get('meta/model-soll').fields).source === soll);
+const listed = await call('GET', '/api/v1/model/drafts', readOnly);
+check('Varianten auflisten', listed.body.plan === '0.0.24' && listed.body.drafts.length === 1 && listed.body.drafts[0].planChanged === false);
+const draftRead = await rpc(readOnly, { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'get_model', arguments: { variant: 'soll', draft: 'vorschlag papa' } } });
+check('MCP get_model mit draft: Name ohne Groß/klein', !draftRead.body.result.isError && JSON.parse(draftRead.body.result.content[1].text).walls[0].name.endsWith('Papa')
+  && JSON.parse(draftRead.body.result.content[0].text).draft.name === 'Vorschlag Papa');
+const papa2 = { ...papa, walls: papa.walls.map((w, i) => (i === 1 ? { ...w, name: `${w.name} 2` } : w)) };
+const saved = await rpc(fullToken, { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'save_model_draft', arguments: { draft: 'Vorschlag Papa', source: papa2 } } });
+const savedDoc = decodeFields(docs.get(`meta/${made.body.id}`).fields);
+check('MCP save_model_draft ersetzt die Datei, behält Ausgangsstand und Beschreibung', !saved.body.result.isError
+  && JSON.parse(saved.body.result.content[0].text).created === false && JSON.parse(savedDoc.source).walls[1].name.endsWith(' 2')
+  && savedDoc.base === soll && savedDoc.note === 'Tür links');
+put('meta/model-soll', { variant: 'soll', version: '0.0.25', note: 'Plan', generatedAt: '2026-10-01', scene: '{"prims":[]}', rooms: null,
+  source: JSON.stringify({ ...sollHouse, version: '0.0.25', params: { ...sollHouse.params, roofPitch: 38 } }) });
+check('Liste merkt, dass sich der Plan geändert hat', (await call('GET', '/api/v1/model/drafts', readOnly)).body.drafts[0].planChanged === true);
+put('meta/model-soll', { variant: 'soll', version: '0.0.26', note: 'nur neue Nummer', generatedAt: '2026-10-02', scene: '{"prims":[]}', rooms: null,
+  source: JSON.stringify({ ...sollHouse, version: '0.0.26', note: 'anders' }) });
+check('eine neue Nummer allein ist keine Änderung', (await call('GET', '/api/v1/model/drafts', readOnly)).body.drafts[0].planChanged === false);
+check('Variante speichern ohne Modellrecht: 403', (await call('PUT', '/api/v1/model/drafts/x', readOnly, { source: papa })).status === 403);
+check('Variante aus einer Bestandsdatei: 400', (await call('PUT', '/api/v1/model/drafts/x', fullToken, { source: house })).status === 400);
+check('unbekannte Variante: 404', (await call('GET', '/api/v1/model/drafts/gibtsnicht', readOnly)).status === 404);
+const draftTools = (await rpc(readOnly, { jsonrpc: '2.0', id: 14, method: 'tools/list' })).body.result.tools.map((t) => t.name);
+check('MCP: Varianten lesen ja, speichern nur mit Modellrecht', draftTools.includes('list_model_drafts') && !draftTools.includes('save_model_draft'));
 }
 
 // reine Helfer

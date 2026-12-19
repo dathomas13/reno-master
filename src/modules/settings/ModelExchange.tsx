@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   buildExportArchive,
   discardProposal,
+  IMPORTS_EVENT,
   pendingImports,
   prepareProposal,
   publishPrepared,
@@ -47,6 +48,12 @@ export function ModelExchange({ signedIn }: { signedIn: boolean }) {
   const section = useRef<HTMLDivElement>(null);
 
   useEffect(() => setPendingImports(imports), [imports]);
+  // a variant of the Plan queued for publishing from the section below
+  useEffect(() => {
+    const onQueued = () => setImports(pendingImports());
+    window.addEventListener(IMPORTS_EVENT, onQueued);
+    return () => window.removeEventListener(IMPORTS_EVENT, onQueued);
+  }, []);
 
   // back from the preview: straight to the import that is waiting
   useEffect(() => {

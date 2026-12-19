@@ -363,6 +363,48 @@ Der Worker prüft nur JSON, `format`, `variant` und Größe. Die App zeigt den V
 Veröffentlichen löscht den Vorschlag. So bleibt ein Builder (`src/modules/modelBuild`), und kein Token kann allen
 Geräten ein Modell schicken, das niemand gesehen hat.
 
+### 5.16 `meta/modell-variante-<id>` – Varianten des Plans (je ein Dokument)
+```ts
+{ kind: 'model-draft', variant: 'soll', id /* = Dokument-id */, name /* „Vorschlag Papa“ */, note,
+  source: string        // Hausdatei der Variante (reno-haus/1, Text)
+  base: string          // Hausdatei des Plans, von dem sie zuletzt ausging – der gemeinsame Vorfahr
+  baseVersion: string   // dessen Version
+  mergedVersion: string // gesetzt, nachdem sie in den Plan ging, bis zur nächsten Änderung; sonst ''
+  createdAt, createdBy, updatedAt, updatedBy, createdVia? /* 'api:<id>' */ }
+```
+Eine Variante ist eine Alternative zum veröffentlichten Plan, wie ein Branch in git. Sie wird **nie veröffentlicht**,
+hat keine eigene Modellversion und ändert keine Raumzuordnung: Einträge hängen weiter an den Räumen des Plans
+(`loadRoomMap` überspringt sie). Angezeigt wird sie über den Vorschau-Platz des Soll-Modells (`models.ts`,
+`PreviewModel.draft`), also in 3D und in den 2D-Plänen, bis man zurückschaltet oder die App neu lädt.
+
+Zusammengeführt wird **in der App, drei-wege** (`modelBuild/merge.ts`, Vorfahr = `base`), nie als Text:
+Felder einzeln; die Lage einer Wand/eines Raums (`x0,y0,x1,y1`) als ein Wert; Listen mit `id` (Wände, Räume)
+oder eindeutigem `name` (Treppen, Podeste, Kaminköpfe …) Eintrag für Eintrag; andere Listen von Datensätzen
+(Öffnungen einer Wand, Gauben, Wechsel) wie Zeilen (diff3, eine Öffnung = eine Zeile); Listen einfacher Werte
+(`rects`, `posts`, `info`) als Ganzes. `version`, `note`, `generatedAt` zählen nicht. Was nur eine Seite geändert
+hat, kommt durch; was beide gleich geändert haben, einmal; was beide verschieden geändert haben, ist ein Konflikt
+mit deutscher Ortsangabe („Wand OG „Mitte | Ostspalte 13,5“: Öffnungen“), den ein Mensch entscheidet.
+- **Plan → Variante** („Änderungen aus dem Plan übernehmen“, nur wenn `base` ≠ Plan): merge(base, Variante, Plan)
+  wird die neue `source`, der Plan die neue `base`.
+- **Variante → Plan** („In den Plan übernehmen…“): merge(base, Plan, Variante) läuft als Import durch
+  „Modell bearbeiten“ (Prüfung, Änderungsliste, 3D-Vorschau, Version = höchste + 1, Notiz „Variante „…“
+  übernommen“). Beim Veröffentlichen werden `source` und `base` der Variante zur neuen Fassung, `mergedVersion`
+  gesetzt – sie ist dann gleich dem Plan und kann gelöscht werden oder weiterlaufen.
+- Neue Variante: Kopie des Plans oder einer anderen Variante (mit deren `base`). Löschen mit Rückgängig.
+
+Oberfläche (bewusst versteckt): 3D-Viewer, **zweiter Tipp auf „Plan“** öffnet die Auswahl Plan/Varianten
+(`viewer3d/PlanVariantPicker.tsx`), eine gezeigte Variante steht als Schild oben rechts; der Grundriss sagt es in
+einer Zeile mit „zum Plan“. Verwaltet wird unter Einstellungen → 3D-Modelle → „Varianten des Plans“
+(`settings/ModelDrafts.tsx`, Konflikte in `MergeConflicts.tsx`). Ändert sich eine gezeigte Variante anderswo
+(anderes Telefon, Claude), baut der Viewer sie neu.
+
+Über die API (Worker): `GET /api/v1/model/drafts` (MCP `list_model_drafts`, mit `planChanged`),
+`GET …/model/drafts/<Name oder id>` (MCP `get_model` mit `draft`), `PUT …/model/drafts/<Name oder id>` (Recht
+`model`, MCP `save_model_draft`): ersetzt die Datei einer vorhandenen Variante (Basis bleibt) oder legt eine neue
+als Abzweig vom veröffentlichten Plan an. Speichern schreibt direkt – eine Variante ist ja nie veröffentlicht.
+Zusammenführen kann nur die App. Keine neue Regel nötig, `meta` ist freigegeben; die Liste ist eine Abfrage
+`kind == 'model-draft'` ohne zusammengesetzten Index.
+
 ### 5.15 `documents` – Dokumentespeicher
 ```ts
 interface ProjectDocument {

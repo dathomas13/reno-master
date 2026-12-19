@@ -16,6 +16,7 @@ export { buildDxf } from './dxf';
 export { buildRooms } from './checks';
 export { buildPlanSvg, FLOOR_LABEL, PLAN_FLOORS, VARIANT_LABEL, type PlanFloor } from './plansSvg';
 export { formatSource } from './format';
+export { mergeHouse, sameHouse, type MergeConflict, type MergeOutcome, type MergeSide } from './merge';
 export { parseSource, SOURCE_FORMAT, type HouseSource, type HouseVariant } from './source';
 export type { BuiltRooms, BuiltScene } from './types';
 

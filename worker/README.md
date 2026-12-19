@@ -127,7 +127,8 @@ Claude ──Token──▶ Worker /api/v1, /mcp ──Dienstkonto──▶ Fire
 - Das Hausmodell lässt sich lesen (Recht „Lesen“) und als **Vorschlag** hochladen (Recht
   „Hausmodell vorschlagen“). Veröffentlichen kann die API nicht: der Vorschlag wartet unter
   Einstellungen → 3D-Modelle, wo die App ihn baut, prüft, in 3D zeigt und auf Knopfdruck
-  als neue Version veröffentlicht.
+  als neue Version veröffentlicht. **Varianten des Plans** („Vorschlag Papa“) speichert die API
+  dagegen direkt – sie sind nie veröffentlicht; Zusammenführen geht nur in der App (`PLAN.md` 5.16).
 
 Das ist dasselbe Muster wie die „personal access tokens“ bei GitHub: für einen einzelnen
 Menschen mit eigenem Werkzeug einfacher und genauso sicher wie OAuth, solange das Token wie
@@ -188,6 +189,9 @@ Alle mit `Authorization: Bearer <token>`, Antworten als JSON, Fehler als `{ "err
 | `GET /api/v1/model/<variante>` | read | Hausdatei (`sourceText`, wörtlich) mit `version`, `note`, offenem `proposal`; Varianten `ist`, `soll`, `aktuell` |
 | `PUT /api/v1/model/<variante>/proposal` | model | `{ "source": <Hausdatei als Objekt oder Text>, "note": "…" }` – legt einen Vorschlag ab (bis 900 KB), ersetzt einen älteren; veröffentlicht nicht |
 | `DELETE /api/v1/model/<variante>/proposal` | model | Vorschlag zurückziehen |
+| `GET /api/v1/model/drafts` | read | Varianten des Plans mit `baseVersion` und `planChanged` (MCP `list_model_drafts`) |
+| `GET /api/v1/model/drafts/<Name oder id>` | read | Hausdatei einer Variante (MCP `get_model` mit `draft`) |
+| `PUT /api/v1/model/drafts/<Name oder id>` | model | `{ "source": …, "note": "…" }` – ersetzt die Datei einer Variante oder legt sie als Abzweig vom Plan neu an (MCP `save_model_draft`); veröffentlicht nicht |
 
 Sammlungen: `costs`, `tasks`, `diary`, `notes`, `contacts`, `contactLogs`.
 

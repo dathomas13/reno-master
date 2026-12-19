@@ -8,6 +8,15 @@ Stichpunkte von je ein bis zwei Zeilen. Keine Begründungen, keine Dateinamen, k
 Testzahlen – das gehört in den Commit. Fehlt eine Version hier, nimmt der Build die
 Commit-Nachricht, und die liest sich im Banner auch so.
 
+## 0.94.0 – Varianten des Plans
+
+- Mehrere Fassungen des Plans nebeneinander, etwa „Vorschlag Papa“ und „Vorschlag Thomas“: im 3D mit
+  einem zweiten Tipp auf „Plan“ umschalten, die Grundrisse folgen.
+- Änderungen am Plan lassen sich in eine Variante übernehmen und eine Variante in den Plan, auch wenn
+  sich beide inzwischen geändert haben. Wo beide dieselbe Stelle anders wollen, entscheidest du.
+- Angelegt und verwaltet unter Einstellungen → 3D-Modelle → Varianten des Plans, geändert per
+  Hausdatei oder im Chat mit Claude.
+
 ## 0.93.1 – Modell-Vorschläge kommen an
 
 - Claude kann geänderte Hausdateien jetzt wirklich als Vorschlag einreichen; vorher lehnte der Server jede ab.

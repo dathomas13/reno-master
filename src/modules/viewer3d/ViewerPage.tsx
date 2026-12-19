@@ -57,6 +57,10 @@ import { useFurniture } from '@/modules/furniture/useFurniture';
 import { FurnitureCatalog } from '@/modules/furniture/FurnitureCatalog';
 import { FurnitureItemPanel } from '@/modules/furniture/FurnitureItemPanel';
 import { setOpenRoom } from '@/lib/openRoom';
+import { loadMainPlan, showDraft, showPlan, type MainPlan, type ModelDraft } from '@/data/modelDrafts';
+import { useModelDrafts } from '@/data/useModelDrafts';
+import { useToast } from '@/components/Toast';
+import { PlanVariantPicker } from './PlanVariantPicker';
 
 /** one step the editor can take back: the piece before and after, null where there was none */
 interface UndoStep {
@@ -118,6 +122,44 @@ export default function ViewerPage() {
 
   // ---------------------------------------------------------------- furniture (Plan only)
   const isPlan = variant === 'soll';
+
+  // ---------------------------------------------------------------- variants of the Plan
+  const toast = useToast();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const { drafts: planDrafts, loaded: draftsLoaded } = useModelDrafts(isPlan);
+  const [mainPlan, setMainPlan] = useState<MainPlan | null>(null);
+  useEffect(() => {
+    if (!isPlan) return undefined;
+    let active = true;
+    const load = (sync: boolean) => void loadMainPlan(sync).then((next) => active && setMainPlan(next)).catch(() => undefined);
+    load(true);
+    const onModel = (event: Event) => {
+      if ((event as CustomEvent<{ variant?: string }>).detail?.variant === 'soll') load(false);
+    };
+    window.addEventListener(MODEL_EVENT, onModel);
+    return () => {
+      active = false;
+      window.removeEventListener(MODEL_EVENT, onModel);
+    };
+  }, [isPlan]);
+  // the variant on screen follows its document: changed elsewhere (another phone, Claude)
+  // it is built again, deleted it gives way to the Plan
+  useEffect(() => {
+    const shown = previewOf('soll')?.draft;
+    if (!isPlan || !shown || !draftsLoaded) return;
+    const current = planDrafts.find((draft) => draft.id === shown.id);
+    if (!current) {
+      showPlan();
+      return;
+    }
+    if (current.updatedAt && current.updatedAt !== shown.updatedAt) {
+      try {
+        showDraft(current, mainPlan);
+      } catch (problem) {
+        toast(problem instanceof Error ? problem.message : 'Die Variante lässt sich nicht bauen.');
+      }
+    }
+  }, [isPlan, planDrafts, draftsLoaded, mainPlan, toast]);
   const furniture = useFurniture(isPlan);
   const furnitureRef = useRef<FurnitureState>(furniture);
   furnitureRef.current = furniture;
@@ -872,6 +914,11 @@ export default function ViewerPage() {
   // only this view: the Bestand/Plan setting (which also names the rooms in all
   // forms) stays as it is - it is changed in the settings, nowhere else
   function switchVariant(next: Variant) {
+    // a second tap on "Plan" offers its variants
+    if (next === 'soll' && variant === 'soll') {
+      setPickerOpen(true);
+      return;
+    }
     setVariant(next);
     setEditing(false);
     setPieceId(null);
@@ -883,6 +930,19 @@ export default function ViewerPage() {
 
   // an imported model that is looked at before it is published; reloadKey follows it
   const preview = previewOf(variant);
+
+  function pickPlanVariant(draft: ModelDraft | null) {
+    setPickerOpen(false);
+    if (!draft) {
+      showPlan();
+      return;
+    }
+    try {
+      showDraft(draft, mainPlan);
+    } catch (problem) {
+      toast(problem instanceof Error ? problem.message : 'Die Variante lässt sich nicht bauen.');
+    }
+  }
 
   // the bottom navigation takes the lowest 64 pixels on the phone
   const bottomOffset = 'bottom-[calc(64px+env(safe-area-inset-bottom))] md:bottom-2';
@@ -913,20 +973,31 @@ export default function ViewerPage() {
       {/* header */}
       <div className="absolute top-0 inset-x-0 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pointer-events-none">
         <div className="flex items-center gap-2">
-          <div className="flex rounded-xl overflow-hidden border border-line pointer-events-auto">
+          <div className="flex shrink-0 rounded-xl overflow-hidden border border-line pointer-events-auto">
             {VARIANTS.map((item) => (
               <button
                 key={item}
                 type="button"
                 aria-pressed={variant === item}
-                className={`px-3 min-h-10 text-sm ${variant === item ? 'bg-accent text-bg font-semibold' : 'bg-panel text-muted'}`}
+                className={`px-3 min-h-10 text-sm whitespace-nowrap ${variant === item ? 'bg-accent text-bg font-semibold' : 'bg-panel text-muted'}`}
                 onClick={() => switchVariant(item)}
               >
                 {VARIANT_LABEL[item]}
+                {item === 'soll' && variant === 'soll' && planDrafts.length > 0 && <span aria-hidden> ▾</span>}
               </button>
             ))}
           </div>
-          {preview && (
+          {preview?.draft && (
+            <button
+              type="button"
+              className="min-w-0 text-left text-bg bg-accent rounded px-2 py-0.5 pointer-events-auto"
+              onClick={() => setPickerOpen(true)}
+            >
+              <span className="block text-[10px] leading-tight">Variante</span>
+              <span className="block text-[11px] font-semibold leading-tight truncate">{preview.draft.name}</span>
+            </button>
+          )}
+          {preview && !preview.draft && (
             <span className="text-[11px] text-bg bg-warn rounded px-2 py-1 pointer-events-auto flex items-center gap-2">
               Vorschau v{preview.version} · nicht veröffentlicht
               <button
@@ -949,6 +1020,15 @@ export default function ViewerPage() {
           )}
         </div>
       </div>
+
+      <PlanVariantPicker
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        drafts={planDrafts}
+        main={mainPlan}
+        shownId={preview?.draft?.id ?? null}
+        onPick={pickPlanVariant}
+      />
 
       {loading && (
         <div className="absolute inset-0 grid place-items-center">
