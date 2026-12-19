@@ -8,6 +8,11 @@ Stichpunkte von je ein bis zwei Zeilen. Keine Begründungen, keine Dateinamen, k
 Testzahlen – das gehört in den Commit. Fehlt eine Version hier, nimmt der Build die
 Commit-Nachricht, und die liest sich im Banner auch so.
 
+## 0.95.0 – Möbel über Claude
+
+- Claude kennt jetzt die Möbel im Plan: fragen, was wo steht, oder neue Stücke aufstellen, verschieben
+  und entfernen lassen – sie erscheinen sofort im 3D.
+
 ## 0.94.0 – Varianten des Plans
 
 - Mehrere Fassungen des Plans nebeneinander, etwa „Vorschlag Papa“ und „Vorschlag Thomas“: im 3D mit

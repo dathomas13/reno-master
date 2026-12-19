@@ -32,6 +32,10 @@ Braucht zwei Umgebungsvariablen:
   python3 tools/api/reno.py model drafts                         # Varianten des Plans
   python3 tools/api/reno.py model get soll --draft "Vorschlag Papa" -o papa.json
   python3 tools/api/reno.py model save-draft "Vorschlag Papa" papa.json --note "Tür 50 cm weiter"
+  python3 tools/api/reno.py furniture get [--floor OG] [--room Schlafzimmer]   # Möbel des Plans
+  python3 tools/api/reno.py furniture save '[{"type": "bett", "room": "Schlafzimmer", "rot": 180}]'
+  python3 tools/api/reno.py furniture save '[{"id": "<id>", "x": 8200}]'      # nur Genanntes ändert sich
+  python3 tools/api/reno.py furniture delete <id> [<id> …]
 
 Ein Modell-Vorschlag ist nicht veröffentlicht: die App prüft und baut ihn unter
 Einstellungen → 3D-Modelle, dort wird er per Knopf zur neuen Version.
@@ -170,7 +174,28 @@ def main() -> None:
     model_propose.add_argument("--note", help="was sich ändert, ein Satz")
     model_withdraw = model_sub.add_parser("withdraw", help="offenen Vorschlag zurückziehen")
     model_withdraw.add_argument("variant", choices=VARIANTS)
+    furniture = sub.add_parser("furniture", help="Möbel des Plans lesen, aufstellen, ändern, entfernen")
+    furniture_sub = furniture.add_subparsers(dest="action", required=True)
+    furniture_get = furniture_sub.add_parser("get", help="Möbel mit Raum, dazu Katalogtypen und Räume")
+    furniture_get.add_argument("--floor", choices=("KG", "EG", "OG", "GAR"))
+    furniture_get.add_argument("--room", help="Raum der Planung, Name oder id")
+    furniture_save = furniture_sub.add_parser("save", help="Stücke aufstellen (ohne id) oder ändern (mit id)")
+    furniture_save.add_argument("json", help="ein Stück oder eine Liste als JSON, oder - für stdin")
+    furniture_delete = furniture_sub.add_parser("delete", help="Stücke entfernen")
+    furniture_delete.add_argument("ids", nargs="+")
     args = parser.parse_args()
+
+    if args.command == "furniture":
+        if args.action == "get":
+            query = {k: v for k, v in {"floor": args.floor, "room": args.room}.items() if v}
+            result = call("GET", "/furniture" + (f"?{urllib.parse.urlencode(query)}" if query else ""))
+        elif args.action == "save":
+            data = read_json(args.json)
+            result = call("PUT", "/furniture", {"items": data if isinstance(data, list) else [data]})
+        else:
+            result = {"deleted": [call("DELETE", f"/furniture/{urllib.parse.quote(i)}") for i in args.ids]}
+        print(json.dumps(result, ensure_ascii=False, indent=1))
+        return
 
     if args.command == "model":
         print(json.dumps(run_model(args), ensure_ascii=False, indent=1))

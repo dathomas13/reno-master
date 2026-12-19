@@ -162,7 +162,8 @@ Besitzer und Rechte.
 Der MCP-Server (Streamable HTTP, zustandslos) bietet `get_catalog`, `create_cost`,
 `create_task`, `create_diary_entry`, `create_note`, `create_contact`, `create_contact_log`,
 `update_entry`, `complete_task`, `list_entries`, `search`, `summarize_costs`,
-`delete_entry`, `get_model`, `propose_model` und `withdraw_model_proposal` – nur die, die das
+`delete_entry`, `get_model`, `propose_model`, `withdraw_model_proposal`, `list_model_drafts`,
+`save_model_draft`, `get_furniture`, `save_furniture` und `delete_furniture` – nur die, die das
 Token darf. `get_model` antwortet mit zwei Textblöcken: Angaben (Version, Notiz, offener
 Vorschlag) und die Hausdatei selbst, wörtlich.
 
@@ -192,6 +193,10 @@ Alle mit `Authorization: Bearer <token>`, Antworten als JSON, Fehler als `{ "err
 | `GET /api/v1/model/drafts` | read | Varianten des Plans mit `baseVersion` und `planChanged` (MCP `list_model_drafts`) |
 | `GET /api/v1/model/drafts/<Name oder id>` | read | Hausdatei einer Variante (MCP `get_model` mit `draft`) |
 | `PUT /api/v1/model/drafts/<Name oder id>` | model | `{ "source": …, "note": "…" }` – ersetzt die Datei einer Variante oder legt sie als Abzweig vom Plan neu an (MCP `save_model_draft`); veröffentlicht nicht |
+| `GET /api/v1/furniture?floor=OG&room=…` | read | Möbel des Plans mit Raum, dazu Katalogtypen mit Standardmaßen und die Räume mit Rechtecken (MCP `get_furniture`) |
+| `PUT /api/v1/furniture` | model | `{ "items": [ … ] }` – ohne `id` neu (`type` oder `modelId`, dazu `room` oder `floor` + `x`/`y`), mit `id` ändern sich nur die genannten Felder (MCP `save_furniture`); wirkt sofort, keine Modellversion |
+| `PATCH /api/v1/furniture/<id>` | model | ein Stück ändern |
+| `DELETE /api/v1/furniture/<id>` | model | ein Stück entfernen (MCP `delete_furniture` mit `ids`) |
 
 Sammlungen: `costs`, `tasks`, `diary`, `notes`, `contacts`, `contactLogs`.
 

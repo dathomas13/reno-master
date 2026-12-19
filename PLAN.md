@@ -363,6 +363,16 @@ Der Worker prüft nur JSON, `format`, `variant` und Größe. Die App zeigt den V
 Veröffentlichen löscht den Vorschlag. So bleibt ein Builder (`src/modules/modelBuild`), und kein Token kann allen
 Geräten ein Modell schicken, das niemand gesehen hat.
 
+**Möbel über die API** (0.95.0): `GET /api/v1/furniture` (Recht `read`, MCP `get_furniture`) gibt die Stücke aus
+`meta/moebel-soll` (5.13) mit Bezeichnung und dem Raum der Planung, in dem ihre Mitte steht, dazu die Katalogtypen
+mit Standardmaß und Montagehöhe und die Raumrechtecke. `PUT /api/v1/furniture` (Recht `model`, MCP `save_furniture`)
+stellt Stücke auf oder ändert sie: ohne `id` neu (Typ aus dem Katalog oder `modelId`, Lage über `room` = Raummitte
+oder `floor` + `x`/`y`, Maße und `z` sonst aus dem Katalog), mit `id` nur die genannten Felder. Geschrieben wird wie
+in der App je Stück ein Map-Eintrag (`items.<id>` in der Feldmaske), sonst ändert sich nichts am Dokument; Löschen
+ebenso über die Feldmaske. Die Möbel wirken sofort auf allen Geräten, ohne Vorschlag und ohne Modellversion – sie
+sind nicht Teil der Hausdatei. Der Worker trägt eine Kopie der Katalogtypen (`FURNITURE_TYPES`);
+`src/data/__tests__/apiWorker.test.ts` hält sie gleich mit `catalog.ts` – ein neuer Katalogeintrag gehört in beide.
+
 ### 5.16 `meta/modell-variante-<id>` – Varianten des Plans (je ein Dokument)
 ```ts
 { kind: 'model-draft', variant: 'soll', id /* = Dokument-id */, name /* „Vorschlag Papa“ */, note,

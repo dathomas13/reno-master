@@ -226,6 +226,11 @@ Steht:
   mit demselben Builder, derselben Prüfung und Versionsvergabe wie beim Import (`PLAN.md` 5.14).
   Eine Modelländerung aus dem Chat geht damit ohne Export-ZIP: holen, ändern, mit den
   Python-Werkzeugen prüfen (`RENO_HAUS_DIR`), vorschlagen.
+- **Möbel über die API** (0.95.0): `get_furniture` / `save_furniture` / `delete_furniture` (MCP) bzw.
+  `reno.py furniture get|save|delete` lesen und stellen die Möbel des Plans (`meta/moebel-soll`), mit Raum,
+  Katalogtypen und Raumrechtecken. Schreiben braucht das Token-Recht `model`, wirkt aber sofort – Möbel sind keine
+  Modellversion. Ein neuer Typ in `src/modules/furniture/catalog.ts` gehört auch in `FURNITURE_TYPES` im Worker
+  (der Test meldet es).
 
 - **Dokumentespeicher** (0.90.0): eigener Bereich `/dokumente` für Angebote, Berechnungen, Verträge,
   Datenblätter – PDF oder Bild, eine Datei je Dokument, Sammlung `documents` (`PLAN.md` 5.15, 8.11), Arten als

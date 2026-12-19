@@ -18,7 +18,7 @@ export const API_SCOPES: readonly { id: ApiScope; label: string }[] = [
   { id: 'notes', label: 'Notizen anlegen' },
   { id: 'contacts', label: 'Kontakte und Gespräche festhalten' },
   { id: 'read', label: 'Einträge und Hausmodell lesen' },
-  { id: 'model', label: 'Hausmodell vorschlagen' },
+  { id: 'model', label: 'Hausmodell vorschlagen, Möbel stellen' },
 ];
 
 /** document id below `meta` */
