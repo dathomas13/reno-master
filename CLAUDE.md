@@ -187,6 +187,9 @@ Steht:
   Löschen, Zurück oder Umschalten zu erfinden. Offen und bewusst nicht begonnen: ein heller Modus.
 - **Maßband im 3D** (0.86.0): Chip „Messen“, freie Strecken zwischen zwei Punkten mit Einrasten an Ecken
   und Lupe beim Ziehen am Telefon. Regeln in `PLAN.md` 8.3.
+- **Grundrisse als PDF** (0.92.0): Plan öffnen → „PDF“, maßstäblich auf A4–A1 (`modules/plans/planPdf.ts`,
+  eigener Vektor-Schreiber ohne Bibliothek). Neue Klassen in `plansSvg.ts` dort in `SHAPE_STYLES`/`TEXT_STYLES`
+  nachtragen, sonst fehlen sie im PDF – der Test meldet es. Details in `PLAN.md` 8.4.
 - `public/img/nordansicht.jpg` liegt im Repo.
 - Das Bautagebuch ist vollständig in der App. Einträge entstehen dort oder über die API
   (nächster Punkt); einen Datei-Import von außen gibt es nicht mehr.
@@ -210,13 +213,23 @@ Steht:
   der Workflow *Worker* ihn nach bestandenem Selbsttest mit `wrangler` bereit
   (`worker/wrangler.toml`, Secrets `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`). Niemand
   muss mehr etwas ins Dashboard kopieren. Variablen dort bleiben (`keep_vars`), Secrets auch.
-- **Hausmodell über die API** (0.90.0): `get_model` / `reno.py model get ist -o haus-ist.json`
+- **Hausmodell über die API** (0.93.0): `get_model` / `reno.py model get ist -o haus-ist.json`
   gibt die veröffentlichte Hausdatei; `propose_model` / `reno.py model propose <datei> --note …`
   (Token-Recht `model`) legt sie als **Vorschlag** in `meta/model-vorschlag-<variante>` ab.
   Veröffentlicht wird weiter nur in der App (Einstellungen → 3D-Modelle → „Vorschlag prüfen“),
   mit demselben Builder, derselben Prüfung und Versionsvergabe wie beim Import (`PLAN.md` 5.14).
   Eine Modelländerung aus dem Chat geht damit ohne Export-ZIP: holen, ändern, mit den
   Python-Werkzeugen prüfen (`RENO_HAUS_DIR`), vorschlagen.
+
+- **Dokumentespeicher** (0.90.0): eigener Bereich `/dokumente` für Angebote, Berechnungen, Verträge,
+  Datenblätter – PDF oder Bild, eine Datei je Dokument, Sammlung `documents` (`PLAN.md` 5.15, 8.11), Arten als
+  Set `documentTypes`. **Braucht eine Zeile in den Regeln der Konsole** (`match /documents/{doc}`), sonst zeigt
+  der Bildschirm einen Hinweis. Lieferscheine sollen hier als Art `lieferschein` andocken, nicht in `photos`.
+
+- **Kennzeichen an Rechnungen** (0.91.2, 0.91.4): Set `costMarks` (Start nur KfW = „für die Förderung anrechenbar“),
+  Feld `marks` an der Rechnung, im Editor als „Förderung“ nur unter „Weitere Angaben“. Filter-Chips über der Kostenliste erst, wenn eine Rechnung eines trägt.
+  „Export“ gibt die gefilterte Liste als ZIP (CSV + nummerierte Belege) weiter, auch in der App
+  (`src/data/costExport.ts`, `PLAN.md` 8.5). Die API kennt `marks` ebenfalls.
 
 Offen:
 
@@ -255,6 +268,9 @@ Platzhaltern und sperrt beide Konten aus. Vorher die Adressen einsetzen, klein g
   Auswahlwerte kommen als Set in `options.ts` und in die Voreinstellungen, nicht als
   Konstanten-Array. Details in `PLAN.md` 5.7.
 - Jede Netzwerkoperation muss offline sauber scheitern, nie in einen Endlos-Spinner laufen.
+- **Der App-Start wartet nie aufs Netz** (Offline first, auch bei schlechtem Empfang): erst das Gerät, dann
+  im Hintergrund der Server. Firebase Auth fragt beim Start sonst den Server und hielt die App 24 s an –
+  `src/firebase/startupAuth.ts` verhindert das. Details in `PLAN.md`, Abschnitt 7, Punkt 0.
 - **Zum Debuggen `src/platform/debugLog.ts` benutzen, nicht `console.log`.** Auf dem Telefon
   gibt es keine Konsole. **Das Protokoll kommt von selbst an:** `src/platform/diagUpload.ts`
   legt es als `diag/<gerät>.json` auf R2 ab (beim Wegschalten der App, nach dem Start, alle

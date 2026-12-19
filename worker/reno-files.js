@@ -368,6 +368,7 @@ export const OPTION_LABELS = {
   ],
   contactChannels: ['Anruf', 'Termin', 'E-Mail', 'Nachricht', 'Sonstiges'],
   contactStatus: ['Angefragt', 'Angebot erhalten', 'Beauftragt', 'Aktiv', 'Abgeschlossen', 'Abgelehnt'],
+  costMarks: ['KfW'],
 };
 /** feste Sets: die Kennungen stehen im Code, das Dokument benennt und sortiert nur */
 const FIXED_OPTION_SETS = ['taskStatus', 'priority', 'paymentStatus'];
@@ -587,6 +588,18 @@ function optionalDateTime(value, field) {
   return value.length === 16 ? `${value}:00` : value;
 }
 
+/** Zeitpunkt einer Aufgaben-Erinnerung (Europe/Berlin): mit Uhrzeit, sonst wüsste das Telefon nicht, wann */
+function reminderDateTime(value, field) {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value)) {
+    throw new ApiError(400, `${field}: Zeitpunkt als JJJJ-MM-TTThh:mm erwartet (Uhrzeit Europe/Berlin)`);
+  }
+  optionalDate(value.slice(0, 10), field);
+  const [hour, minute] = value.slice(11, 16).split(':').map(Number);
+  if (hour > 23 || minute > 59) throw new ApiError(400, `${field}: ${value.slice(11, 16)} ist keine Uhrzeit`);
+  return value.length === 16 ? `${value}:00` : value;
+}
+
 function contact(field) {
   return (value, catalog) => {
     if (value === undefined || value === null || value === '') return undefined;
@@ -626,6 +639,7 @@ const SPECS = {
       paymentMethod: { parse: option('paymentMethods', 'paymentMethod') },
       invoiceNumber: { parse: textField('invoiceNumber', 100) },
       notes: { parse: textField('notes', 5000) },
+      marks: { parse: options('costMarks', 'marks'), empty: [] },
     },
     created: { receiptPhotoIds: [] },
     /** Netto und MwSt. folgen Brutto und Satz, wie im Kosten-Editor */
@@ -638,7 +652,7 @@ const SPECS = {
     check(merged) {
       if (!merged.vendor && !merged.description) throw new ApiError(400, 'vendor oder description angeben');
     },
-    foreign: ['paymentStatus', 'paidBy', 'paymentMethod'],
+    foreign: ['paymentStatus', 'paidBy', 'paymentMethod', 'marks'],
     appendTo: 'notes',
     search: ['vendor', 'description', 'notes', 'invoiceNumber'],
     title: (doc) => `${doc.vendor || doc.description || 'Kosten'} · ${doc.amountGross} €`,
@@ -658,6 +672,7 @@ const SPECS = {
       tradeId: { parse: trade('tradeId') },
       phaseId: { parse: phase('phaseId') },
       roomIds: { parse: rooms('rooms'), empty: [] },
+      reminderAt: { parse: (v) => reminderDateTime(v, 'reminderAt') },
     },
     created: {},
     /** wie toggleTaskDone: erledigt setzt doneAt und nimmt die Erinnerung weg, offen nimmt doneAt weg */
@@ -669,7 +684,7 @@ const SPECS = {
       if (!done && was) return { doneAt: undefined };
       return {};
     },
-    foreign: ['status', 'due', 'priority', 'assignees'],
+    foreign: ['status', 'due', 'priority', 'assignees', 'reminderAt'],
     appendTo: 'notes',
     search: ['title', 'notes'],
     title: (doc) => doc.title,
@@ -1782,6 +1797,7 @@ const MCP_TOOLS = [
         vatRate: { type: 'number', enum: [0, 7, 19], description: 'MwSt.-Satz, nur wenn bekannt' },
         invoiceNumber: ref('Rechnungsnummer'),
         notes: ref('Anmerkungen'),
+        marks: refs('Förderung, auf die die Rechnung angerechnet wird, z. B. KfW (options.costMarks); nur wenn der Benutzer es sagt'),
         id: ref('freiwillig: eigene id (8–40 Zeichen), macht eine Wiederholung unschädlich'),
       },
       required: ['amountGross'],
@@ -1791,13 +1807,17 @@ const MCP_TOOLS = [
   {
     name: 'create_task',
     scope: 'tasks',
-    description: 'Legt eine Aufgabe an.',
+    description: 'Legt eine Aufgabe an, auf Wunsch mit Erinnerung aufs Telefon (reminderAt). Eine Erinnerung für eine bestehende Aufgabe setzt update_entry mit changes.reminderAt.',
     inputSchema: {
       type: 'object',
       properties: {
         title: ref('Aufgabe in wenigen Worten'),
         notes: ref('Details'),
         due: ref('fällig am, JJJJ-MM-TT'),
+        reminderAt: ref(
+          'Erinnerung aufs Telefon, JJJJ-MM-TTThh:mm (Europe/Berlin). Kommt auf den Geräten der zuständigen Person ' +
+            '(ohne assignees bei allen), sobald die App die Aufgabe einmal gesehen hat',
+        ),
         priority: ref('options.priority, ohne Angabe mittel'),
         status: ref('options.taskStatus, ohne Angabe offen'),
         assignees: refs('zuständige Personen (options.people)'),
@@ -1886,7 +1906,7 @@ const MCP_TOOLS = [
     scope: 'write',
     description:
       'Ändert einen Eintrag. Über diese Schnittstelle angelegte Einträge: alle Felder wie beim Anlegen (null leert ein Feld). ' +
-      'Einträge aus der App nur: Kosten paymentStatus, paidBy, paymentMethod; Aufgaben status, due, priority, assignees; ' +
+      'Einträge aus der App nur: Kosten paymentStatus, paidBy, paymentMethod, marks; Aufgaben status, due, priority, assignees, reminderAt; ' +
       'Notizen pinned; Kontakte phone, email, status – und überall appendText (hängt einen Absatz an Text oder Notizen an).',
     inputSchema: {
       type: 'object',

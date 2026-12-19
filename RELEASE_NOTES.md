@@ -8,11 +8,53 @@ Stichpunkte von je ein bis zwei Zeilen. Keine Begründungen, keine Dateinamen, k
 Testzahlen – das gehört in den Commit. Fehlt eine Version hier, nimmt der Build die
 Commit-Nachricht, und die liest sich im Banner auch so.
 
-## 0.90.0 – Hausmodell über Claude ändern
+## 0.93.0 – Hausmodell über Claude ändern
 
 - Claude kann das 3D-Modell über die API abrufen und eine geänderte Fassung als Vorschlag einreichen.
 - Vorschläge stehen unter Einstellungen → 3D-Modelle: prüfen, im 3D ansehen, dann veröffentlichen oder verwerfen.
 - Neues Token-Recht „Hausmodell vorschlagen“; bestehende Tokens bekommen es erst, wenn du es anhakst.
+
+## 0.92.0 – Grundrisse als PDF
+
+- Neu in jedem Grundriss: „PDF“ oben rechts. Der Plan kommt maßstäblich aufs Blatt (A4 in 1:100, größere Formate bis A1) und lässt sich speichern, drucken oder verschicken.
+
+## 0.91.4 – Nur noch „KfW“
+
+- Bei Rechnungen gibt es unter „Weitere Angaben“ → „Förderung“ nur noch den Schalter „KfW“; „Absetzbar“ ist weg.
+## 0.91.2 – Rechnungen für KfW und Steuer
+
+- Rechnungen lassen sich unter „Weitere Angaben“ als „KfW“ oder „Absetzbar“ kennzeichnen.
+- Sobald eine Rechnung so markiert ist, filtert ein Schalter über der Liste danach.
+- „Export“ gibt die gefilterte Liste samt Belegen als ZIP weiter – fertig für Bank oder Steuer, auch in der App.
+## 0.90.1 – Fotos von anderen Geräten
+
+- Belegfotos gehen nicht mehr verloren, wenn die App gleich nach dem Speichern geschlossen wird.
+- Ein Foto, das das andere Telefon noch nicht hochgeladen hat, zeigt „Wartet auf anderes Gerät“ und groß das Vorschaubild.
+
+## 0.90.0 – Dokumente
+
+- Neuer Bereich „Dokumente“ für Angebote, Berechnungen, Verträge, Datenblätter und andere PDFs oder Bilder.
+- Ablegen über „+“ → Dokument; Art, Datum, Firma und Betrag festhalten, später suchen und weitergeben.
+
+## 0.89.6 – Sofort offen, auch bei schlechtem Netz
+
+- Die App startet jetzt sofort mit allem, was auf dem Telefon liegt – auch bei schwachem Empfang.
+
+## 0.89.5 – Warum dringend
+
+- Unter „Dringend“ auf der Startseite steht jetzt dabei, warum: „Hoch“, „heute“ oder „überfällig“.
+
+## 0.89.4 – Erinnerungen über Claude
+
+- Claude kann Aufgaben jetzt mit Erinnerung anlegen und an bestehenden Aufgaben eine Erinnerung setzen.
+
+## 0.89.3 – Voreinstellungen
+
+- Das „+“ in den Voreinstellungen springt bei leerem Feld ins Eingabefeld, statt nichts zu tun.
+
+## 0.89.2 – Fotos von heute
+
+- „Fotos von heute“ öffnet wieder die Galerie mit den Fotos des Tages, auch beim neuen Eintrag.
 
 ## 0.89.1 – Wartung
 

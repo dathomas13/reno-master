@@ -1,5 +1,5 @@
 /**
- * Hands a small generated file to the user - the model export.
+ * Hands a small generated file to the user - the model export, a plan as PDF.
  *
  * In the browser a download does it. In the Android app a blob download goes nowhere, so
  * the file is written to the app's cache and offered through the system share sheet:
@@ -27,7 +27,12 @@ function plugins(): Record<string, unknown> {
 
 export type HandOver = 'download' | 'share' | 'folder' | 'cancelled';
 
-export async function handOverFile(name: string, data: Uint8Array, mime: string): Promise<HandOver> {
+export async function handOverFile(
+  name: string,
+  data: Uint8Array,
+  mime: string,
+  dialogTitle = 'Modell weitergeben',
+): Promise<HandOver> {
   if (!isNative()) {
     const url = URL.createObjectURL(new Blob([data as unknown as BlobPart], { type: mime }));
     const link = document.createElement('a');
@@ -45,13 +50,13 @@ export async function handOverFile(name: string, data: Uint8Array, mime: string)
   if (filesystem && share) {
     try {
       const { uri } = await filesystem.writeFile({ path: name, data: toBase64(data), directory: 'CACHE' });
-      await share.share({ title: name, files: [uri], dialogTitle: 'Modell weitergeben' });
+      await share.share({ title: name, files: [uri], dialogTitle });
       return 'share';
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // closing the share sheet is not a failure
       if (/cancel/i.test(message)) return 'cancelled';
-      debugLog('modell-export', `Teilen fehlgeschlagen, weiter mit Ordnerwahl: ${message}`);
+      debugLog('datei-teilen', `${name}: Teilen fehlgeschlagen, weiter mit Ordnerwahl: ${message}`);
     }
   }
 

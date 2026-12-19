@@ -22,7 +22,9 @@ check('eine frisch signierte Adresse gilt', await validSignature(path, soon, sig
 check('abgelaufen gilt nicht', !(await validSignature(path, Date.now() - 1000, signature, secret)));
 check('anderer Pfad gilt nicht', !(await validSignature('photos/anders.jpg', soon, signature, secret)));
 check('anderes Geheimnis gilt nicht', !(await validSignature(path, soon, signature, 'falsch')));
-check('verfälschte Signatur gilt nicht', !(await validSignature(path, soon, signature.slice(0, -1) + '0', secret)));
+// das letzte Zeichen sicher ändern: endet die Signatur schon auf 0, wäre „+ '0'“ keine Verfälschung
+const tampered = signature.slice(0, -1) + (signature.endsWith('0') ? '1' : '0');
+check('verfälschte Signatur gilt nicht', !(await validSignature(path, soon, tampered, secret)));
 check('leere Signatur gilt nicht', !(await validSignature(path, soon, '', secret)));
 check('gleiche Eingabe, gleiche Signatur', (await sign(path, soon, secret)) === signature);
 
@@ -260,6 +262,14 @@ check('Aufgabe: Personen und Priorität als Kennung', storedTask.assignees.join(
 check('Aufgabe: falsches Datum: 400', (await call('POST', '/api/v1/tasks', fullToken, { title: 'x', due: '2026-02-30' })).status === 400);
 const open = await call('GET', '/api/v1/tasks', readOnly);
 check('offene Aufgaben lesen', open.body.entries.length === 2 && open.body.entries[0].id === task.body.id);
+const reminded = await call('POST', '/api/v1/tasks', fullToken, { title: 'Fliesenleger anrufen', reminderAt: '2026-10-14T08:30' });
+check('Aufgabe mit Erinnerung: reminderAt mit Sekunden gespeichert',
+  reminded.status === 201 && decodeFields(docs.get(`tasks/${reminded.body.id}`).fields).reminderAt === '2026-10-14T08:30:00');
+check('Erinnerung ohne Uhrzeit: 400', (await call('POST', '/api/v1/tasks', fullToken, { title: 'x', reminderAt: '2026-10-14' })).status === 400);
+check('Erinnerung 25 Uhr: 400', (await call('POST', '/api/v1/tasks', fullToken, { title: 'x', reminderAt: '2026-10-14T25:00' })).status === 400);
+const remindApp = await call('PATCH', '/api/v1/tasks/old1', fullToken, { reminderAt: '2026-10-15T07:00' });
+check('Erinnerung an einer App-Aufgabe nachträglich setzen',
+  remindApp.status === 200 && decodeFields(docs.get('tasks/old1').fields).reminderAt === '2026-10-15T07:00:00');
 check('Katalog: Räume der Planung', catalog.body.rooms.map((r) => r.name).join() === 'Bad,Flur (EG),Flur (OG),Technikraum');
 const done = await call('POST', '/api/v1/tasks/old1/done', fullToken);
 const storedDone = decodeFields(docs.get('tasks/old1').fields);
@@ -355,9 +365,9 @@ check('Auswertung nach Gewerk', summary.status === 200 && elektrik?.total === 10
 check('Auswertung: offene Summe', summary.body.unpaid.count === 0 && summary.body.count === docs.size - [...docs.keys()].filter((k) => !k.startsWith('costs/')).length);
 const october = await call('GET', '/api/v1/costs/summary?groupBy=category&from=2026-10-01', readOnly);
 check('Auswertung ab Datum ohne die Septemberrechnung', october.body.count > 0 && !october.body.groups.some((g) => g.total >= 1000));
-// Einträge ohne Datum bekommen das heutige – die Monate hängen also am Tag des Testlaufs
+// ohne Datum angelegte Kosten landen im laufenden Monat, also nur den festen Monat und die Reihenfolge prüfen
 const months = (await call('GET', '/api/v1/costs/summary?groupBy=month', readOnly)).body.groups.map((g) => g.key);
-check('Auswertung nach Monat chronologisch', months[0] === '2026-09' && months.length >= 2 && months.every((m, i) => i === 0 || months[i - 1] < m));
+check('Auswertung nach Monat chronologisch', months.length === 2 && months[0] === '2026-09' && months[1] > '2026-09');
 check('unbekannte Gruppierung: 400', (await call('GET', '/api/v1/costs/summary?groupBy=farbe', readOnly)).status === 400);
 
 const found = await call('GET', '/api/v1/search?q=estrich', readOnly);
