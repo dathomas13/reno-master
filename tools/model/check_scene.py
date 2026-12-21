@@ -30,7 +30,7 @@ import sys
 from collections import Counter, defaultdict
 
 LAYERS = {"KG", "EG", "OG", "DG", "STUHL", "DACH", "GAR"}
-KINDS = {"wall", "slab", "roof", "glass", "door", "stair", "rail"}
+KINDS = {"wall", "slab", "roof", "glass", "door", "stair", "rail", "frame"}
 TAGS = {"A", "B", "C"}
 
 RES_W, RES_H = 600, 440

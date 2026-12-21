@@ -46,6 +46,10 @@ export interface SourceOpening {
   slide?: { open?: Compass; face: Compass; split?: number };
   /** door only: false for a hole without a leaf (a breakthrough with a lintel) */
   leaf?: boolean;
+  /** door only: a glazed leaf in a frame, like a window (a balcony or terrace door) */
+  glass?: boolean;
+  /** window or glass door: the number of leaves side by side, with a post between them */
+  wings?: number;
   note?: string;
 }
 
@@ -60,6 +64,8 @@ export interface SourceWall {
   tag: Tag;
   /** optional override; otherwise a wall of 240 mm or more counts as load bearing */
   tragend?: boolean;
+  /** optional height above the floor, for low walls (light well, outside stairs); at most the storey */
+  h?: number;
   note?: string;
   openings?: SourceOpening[];
 }
@@ -137,12 +143,21 @@ export interface HouseSource {
    * `trimmers`: openings in the roof over plan y `y[0]`…`y[1]` (on one side of the ridge)
    * between rafters `rafters[0]` and `rafters[1]` (counted from 1) - the rafters in
    * between are cut and carried by a header on either side, and so are the ties
+   *
+   * `cladding`: plasterboard this thick under the rafters (insulation between them), from the
+   * eave wall up to the purlins, so the rafters are hidden from the OG; 0 = none.
+   *
+   * `openCeiling`: plan rectangles [x0, y0, x1, y1] (inner faces of a room) without the
+   * Spitzboden floor - the room is open up to the roof, the cladding runs on to the ridge
+   * there and the inner walls around it go up to the roof
    */
   roofFrame?: {
     rafters: number; rafterB: number; rafterH: number; purlinB: number; purlinH: number;
     posts: number[]; postB: number; tag: Tag;
     ties?: { b: number; h: number; notch: number; play: number; deck: number; insulation: boolean; lining: number };
     trimmers?: { rafters: [number, number]; y: [number, number] }[];
+    cladding?: number;
+    openCeiling?: [number, number, number, number][];
   };
   /**
    * shed dormers over rafters `rafters[0]`…`rafters[1]` (counted from 1, from the west),
@@ -297,6 +312,10 @@ export function parseSource(text: string): ParseResult {
       if (typeof w.tragend !== 'boolean') errors.push(`${label}: tragend muss true oder false sein.`);
       else wall.tragend = w.tragend;
     }
+    if (w.h !== undefined) {
+      wall.h = num(w.h, `${label}.h`);
+      if (!(wall.h > 0)) errors.push(`${label}: h muss größer als 0 sein.`);
+    }
     if (typeof w.note === 'string') wall.note = w.note;
     const openings = list(w.openings, `${label}.openings`).map((item, k) => {
       const o = isObj(item) ? item : {};
@@ -338,6 +357,15 @@ export function parseSource(text: string): ParseResult {
       if (o.leaf !== undefined) {
         if (typeof o.leaf !== 'boolean') errors.push(`${where}.leaf: true oder false erwartet.`);
         else opening.leaf = o.leaf;
+      }
+      if (o.glass !== undefined) {
+        if (typeof o.glass !== 'boolean') errors.push(`${where}.glass: true oder false erwartet.`);
+        else opening.glass = o.glass;
+      }
+      if (o.wings !== undefined) {
+        const wings = num(o.wings, `${where}.wings`);
+        if (!Number.isInteger(wings) || wings < 1 || wings > 6) errors.push(`${where}.wings: ganze Zahl von 1 bis 6 erwartet.`);
+        opening.wings = wings;
       }
       if (typeof o.note === 'string') opening.note = o.note;
       return opening;
@@ -446,6 +474,11 @@ export function parseSource(text: string): ParseResult {
         const where = `roofFrame.trimmers[${i}]`;
         return { rafters: pair(t.rafters, `${where}.rafters`), y: pair(t.y, `${where}.y`) };
       });
+    }
+    if (f.cladding !== undefined) roofFrame.cladding = num(f.cladding, 'roofFrame.cladding');
+    if (f.openCeiling !== undefined) {
+      roofFrame.openCeiling = list(f.openCeiling, 'roofFrame.openCeiling')
+        .map((r, i) => rect(r, `roofFrame.openCeiling[${i}]`));
     }
   }
   const dormers: NonNullable<HouseSource['dormers']> = list(raw.dormers, 'dormers').map((entry, i) => {

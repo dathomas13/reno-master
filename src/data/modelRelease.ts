@@ -142,7 +142,7 @@ export function planSync(candidates: (ReleaseInfo | null | undefined)[]): SyncPl
 }
 
 const LAYERS = new Set(['KG', 'EG', 'OG', 'DG', 'STUHL', 'DACH', 'GAR']);
-const KINDS = new Set(['wall', 'slab', 'roof', 'glass', 'door', 'stair', 'rail']);
+const KINDS = new Set(['wall', 'slab', 'roof', 'glass', 'door', 'stair', 'rail', 'frame']);
 
 /**
  * Checks a scene before it is cached or shown.

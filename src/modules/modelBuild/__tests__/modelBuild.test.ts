@@ -85,6 +85,9 @@ describe('the house file', () => {
     for (const [id, k] of reference.noLeaf as [string, number][]) {
       doc.walls.find((w: { id: string }) => w.id === id).openings[k].leaf = false;
     }
+    for (const [id, k, extra] of reference.glazed as [string, number, object][]) {
+      Object.assign(doc.walls.find((w: { id: string }) => w.id === id).openings[k], extra);
+    }
     const parsed = parseSource(JSON.stringify({ ...doc, ...reference.extra }));
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -92,7 +95,15 @@ describe('the house file', () => {
     const scene = buildScene(parsed.source, { version: parsed.source.version, note: '', generatedAt: '2026-09-28' });
     expect(scene.prims.map((prim) => prim.name)).toEqual(reference.prims.map((prim: { name: string }) => prim.name));
     expect(scene.prims.some((prim) => prim.name === 'Gaube Nord Sparren')).toBe(true);
-    expect(scene.prims.filter((prim) => prim.name.startsWith('Fensterrahmen'))).toHaveLength(2);
+    // every window has a white frame now - the deep ones (`frames`) included
+    const frames = scene.prims.filter((prim) => prim.name.startsWith('Fensterrahmen'));
+    expect(frames.length).toBeGreaterThan(10);
+    expect(frames.every((prim) => prim.kind === 'frame')).toBe(true);
+    // the glass balcony door with two leaves, the open room and the plasterboard under the rafters
+    expect(scene.prims.find((prim) => prim.name === 'Glastür 2010×2135')?.kind).toBe('glass');
+    expect(scene.prims.find((prim) => prim.name === 'Türrahmen 2010×2135')?.kind).toBe('frame');
+    expect(scene.prims.find((prim) => prim.name === 'Gipskarton unter den Sparren')?.layer).toBe('DG');
+    expect(scene.prims.filter((prim) => prim.name.startsWith('Gaubenfensterrahmen'))).toHaveLength(4);
     // five sliding doors, one of them with two leaves
     expect(scene.prims.filter((prim) => prim.name.startsWith('Schiebetür'))).toHaveLength(6);
     expect(scene.prims.filter((prim) => prim.name === 'Laufschiene')).toHaveLength(6);

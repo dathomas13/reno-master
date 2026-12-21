@@ -166,6 +166,14 @@ Steht:
   `testdata/plans/ist-EG-schiebetuer.svg`. Zweiteilig (0.69.0) mit `split` statt `open`
   (Treffpunkt der Blätter); `leaf: false` macht aus einer Tür einen Durchbruch ohne Blatt
   (Referenz: `noLeaf` in derselben Datei).
+- **Fensterrahmen, Glastüren, offene Dachräume** (0.94.0): jedes Fenster (auch Gaubenfenster)
+  bekommt einen weißen Rahmen als eigene Art `frame` (Viewer, `validateScene`, `check_scene.py`
+  kennen sie). Türen mit `glass: true` sind Glastüren, `wings` teilt Fenster und Glastüren in
+  Flügel. `roofFrame.cladding` hängt Gipskarton unter die Sparren (auch in Schleppgauben),
+  `roofFrame.openCeiling` nimmt über Raumrechtecken den Spitzbodenboden weg und zieht die
+  Innenwände dort bis unters Dach. Referenz für alles in `testdata/ist-dachstuhl.json`
+  (`glazed`, `extra.roofFrame`). Eine Wand mit `h` endet so hoch über dem Geschossboden
+  (Lichtschacht, Wangen am Kellerabgang; Boden und Gitter davor sind `landings`).
 - **Möbel im Plan** (0.70.1): Viewer → Plan → „Einrichten“. Katalog mit 37 Stücken
   (`src/modules/furniture/catalog.ts`, aus Teilen berechnet, nicht gestreckt), Ziehen mit
   Einrasten an den Raumkanten, eigene glTF-Modelle über R2. Die Möbel stehen **nicht in der

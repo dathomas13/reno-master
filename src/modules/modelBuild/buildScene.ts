@@ -12,6 +12,10 @@ import type { BuiltPrim, BuiltScene, Confidence, Layer, PrimKind } from './types
 import { box, prism, solidInter, solidSub, solidUnion, volume, type Solid } from './solid';
 
 const RAD = Math.PI / 180;
+/** face width of a window or glass door frame, its depth around the pane, the post between two leaves */
+const FRAME_W = 70;
+const FRAME_D = 80;
+const POST_W = 90;
 
 export interface BuildOptions {
   version: string;
@@ -81,7 +85,9 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
     windows: [number, number][]; sillH: number; plateH: number; glass: boolean; tag: Confidence;
   }
   const dormers: Dormer[] = [];
-  let hr = 0; let hs = 0; let rb = 0; let spX: number[] = []; let zC = 0; let zPt = 0;
+  let hr = 0; let hs = 0; let rb = 0; let spX: number[] = []; let zC = 0; let zPt = 0; let zHigh = 0;
+  /** the purlins with everything above them, which the inner walls stop under */
+  let purlinCut: Solid = [];
   let uSeat = 0; let uPn = 0; let uPi = 0; let uEb = 0;
   // ties: top and underside, where the sloped end leaves the underside and the top
   let zTt = 0; let zTb = 0; let uTb = 0; let uTt = 0; let zCeil = 0;
@@ -126,14 +132,15 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
     ];
     // inner walls end under the Spitzboden ceiling, which spans between the purlins, and
     // under the purlins themselves - with ties under them and their lining instead
-    const zHigh = zr(uR) + dzT + 1000;
+    zHigh = zr(uR) + dzT + 1000;
     if (!ti) {
       underRoofG = solidSub(underRoofG, box(-ov - 1, p.tOut + uPi, p.ogCeil, p.houseW + ov + 1,
         p.houseD - p.tOut - uPi, zHigh));
     }
     for (const side of ['S', 'N'] as const) {
-      underRoofG = solidSub(underRoofG, band(side, -ov - 1, p.houseW + ov + 1, uPn, uPi,
-        zPt - rf.purlinH, zPt - rf.purlinH, zHigh, zHigh));
+      const cut = band(side, -ov - 1, p.houseW + ov + 1, uPn, uPi, zPt - rf.purlinH, zPt - rf.purlinH, zHigh, zHigh);
+      purlinCut = [...purlinCut, ...cut];
+      underRoofG = solidSub(underRoofG, cut);
     }
     for (const d of dormers) {
       // between the cheeks, behind the front and in front of the purlin only - walls must
@@ -224,7 +231,47 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
     boards = solidUnion(boards, piece(a1 - t, a1, d0, d1, zs + t, zh - t));
     const glass = piece(a0 + t / 2, a1 - t / 2, g0, g0 + 40, zs + t / 2, zh - t / 2);
     return [
-      [`Fensterrahmen ${o.width}×${o.height}`, 'door', o.tag, boards],
+      [`Fensterrahmen ${o.width}×${o.height}`, 'frame', o.tag, boards],
+      [name, 'glass', o.tag, glass],
+    ] as [string, PrimKind, Confidence, Solid][];
+  };
+
+  /**
+   * a frame FRAME_W wide around a glazed area a0..a1 × z0..z1 and FRAME_D deep around the
+   * pane, a post POST_W wide between each two of `wings` leaves, and the panes between them,
+   * 40 thick; `piece` places a range along the opening, a depth range and a height range
+   */
+  const glazedParts = (piece: (p0: number, p1: number, q0: number, q1: number, zA: number, zB: number) => Solid,
+    a0: number, a1: number, z0: number, z1: number, mid: number, wings: number) => {
+    const [d0, d1] = [mid - FRAME_D / 2, mid + FRAME_D / 2];
+    let frame = solidUnion(piece(a0, a1, d0, d1, z0, z0 + FRAME_W), piece(a0, a1, d0, d1, z1 - FRAME_W, z1));
+    frame = solidUnion(frame, piece(a0, a0 + FRAME_W, d0, d1, z0 + FRAME_W, z1 - FRAME_W));
+    frame = solidUnion(frame, piece(a1 - FRAME_W, a1, d0, d1, z0 + FRAME_W, z1 - FRAME_W));
+    const edges = [a0 + FRAME_W];
+    for (let k = 1; k < wings; k += 1) {
+      const c = a0 + ((a1 - a0) * k) / wings;
+      frame = solidUnion(frame, piece(c - POST_W / 2, c + POST_W / 2, d0, d1, z0 + FRAME_W, z1 - FRAME_W));
+      edges.push(c - POST_W / 2, c + POST_W / 2);
+    }
+    edges.push(a1 - FRAME_W);
+    let glass: Solid = [];
+    for (let k = 0; k < edges.length; k += 2) {
+      glass = [...glass, ...piece(edges[k], edges[k + 1], mid - 20, mid + 20, z0 + FRAME_W, z1 - FRAME_W)];
+    }
+    return { frame, glass };
+  };
+
+  /** a window or glass door in the middle of its wall: frame, posts between the leaves, panes */
+  const glazed = (w: SourceWall, o: ReturnType<typeof openingsOf>[number], z0: number, name: string) => {
+    const along = alongX(w);
+    const mid = along ? (w.y0 + w.y1) / 2 : (w.x0 + w.x1) / 2;
+    const a0 = (along ? w.x0 : w.y0) + o.a;
+    const piece = (p0: number, p1: number, q0: number, q1: number, zA: number, zB: number) =>
+      (along ? box(p0, q0, zA, p1, q1, zB) : box(q0, p0, zA, q1, p1, zB));
+    const { frame, glass } = glazedParts(piece, a0, a0 + o.width, z0 + o.sill, z0 + o.sill + o.height, mid, o.wings ?? 1);
+    const frameName = `${o.kind === 'window' ? 'Fensterrahmen' : 'Türrahmen'} ${o.width}×${o.height}`;
+    return [
+      [frameName, 'frame', o.tag, frame],
       [name, 'glass', o.tag, glass],
     ] as [string, PrimKind, Confidence, Solid][];
   };
@@ -274,6 +321,10 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
         out.push(...slideParts(w, o, z0));
         continue;
       }
+      if (o.kind === 'window' || o.glass) {
+        out.push(...glazed(w, o, z0, o.kind === 'window' ? name : `Glastür ${o.width}×${o.height}`));
+        continue;
+      }
       let s: Solid;
       if (along) {
         const ym = (w.y0 + w.y1) / 2;
@@ -294,12 +345,35 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
     return [...walls].sort((a, b) => rank(a) - rank(b) || thickness(b) - thickness(a));
   };
 
+  /**
+   * the part of an inner OG wall along a room open to the roof (roofFrame.openCeiling), as a
+   * column: it goes up to the rafters instead of ending under the Spitzboden floor
+   */
+  const openWallTop = (w: SourceWall): Solid => {
+    let out: Solid = [];
+    if (w.floor !== 'OG' || w.name.startsWith('Außenwand')) return out;
+    const t = thickness(w) + 1;
+    for (const r of rf?.openCeiling ?? []) {
+      const x0 = Math.max(w.x0, r[0] - t);
+      const x1 = Math.min(w.x1, r[2] + t);
+      const y0 = Math.max(w.y0, r[1] - t);
+      const y1 = Math.min(w.y1, r[3] + t);
+      if (x0 < x1 && y0 < y1) out = solidUnion(out, box(x0, y0, zOG - 500, x1, y1, zHigh));
+    }
+    return out;
+  };
+
   const buildFloorWalls = (floor: 'KG' | 'EG' | 'OG', z0: number, z1: number, clip: Solid | null = null,
     clipOut: Solid | null = null) => {
     const done: Solid[] = [];
     for (const w of byPriority(src.walls.filter((x) => x.floor === floor))) {
-      let s = wallSolid(w, z0, z1);
-      if (clip !== null) s = solidInter(s, w.name.startsWith('Außenwand') ? (clipOut ?? clip) : clip);
+      let s = wallSolid(w, z0, w.h !== undefined ? Math.min(z1, z0 + w.h) : z1);
+      if (clip !== null) {
+        let c = w.name.startsWith('Außenwand') ? (clipOut ?? clip) : clip;
+        const up = openWallTop(w);
+        if (up.length > 0) c = solidUnion(c, solidSub(solidInter(up, underRoof), purlinCut));
+        s = solidInter(s, c);
+      }
       for (const d of done) s = solidSub(s, d); // remove overlaps at crossings
       const tragend = w.tragend ?? (thickness(w) >= 240 && !w.name.startsWith('Kamin'));
       add(floor, w.name, 'wall', w.tag, s, tragend);
@@ -470,7 +544,11 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
         for (const [wd, gap] of d.windows) {
           front = solidSub(front, band(side, cx, cx + wd, -10, tf + 10, zLo, zLo, zHi, zHi));
           if (d.glass) {
-            add('DACH', `Gaubenfenster ${wd}`, 'glass', d.tag, band(side, cx, cx + wd, tf / 2 - 20, tf / 2 + 20, zLo, zLo, zHi, zHi));
+            const piece = (p0: number, p1: number, q0: number, q1: number, zA: number, zB: number) =>
+              band(side, p0, p1, q0, q1, zA, zA, zB, zB);
+            const { frame, glass } = glazedParts(piece, cx, cx + wd, zLo, zHi, tf / 2, 1);
+            add('DACH', `Gaubenfensterrahmen ${wd}`, 'frame', d.tag, frame);
+            add('DACH', `Gaubenfenster ${wd}`, 'glass', d.tag, glass);
           }
           cx += wd + gap;
         }
@@ -503,7 +581,10 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
     let cx = g.x0 + chW;
     for (const [wd, gap] of g.windows) {
       front = solidSub(front, box(cx, -10, zOG + 900, cx + wd, 400, zOG + 2000));
-      add('DACH', `Gaubenfenster ${wd}`, 'glass', g.tag, box(cx, 160, zOG + 900, cx + wd, 200, zOG + 2000));
+      const piece = (p0: number, p1: number, q0: number, q1: number, zA: number, zB: number) => box(p0, q0, zA, p1, q1, zB);
+      const { frame, glass } = glazedParts(piece, cx, cx + wd, zOG + 900, zOG + 2000, 180, 1);
+      add('DACH', `Gaubenfensterrahmen ${wd}`, 'frame', g.tag, frame);
+      add('DACH', `Gaubenfenster ${wd}`, 'glass', g.tag, glass);
       cx += wd + gap;
     }
     add('DACH', 'Gaube Frontwand', 'wall', g.tag, solidSub(front, underRoof));
@@ -513,6 +594,10 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
     }
     add('DACH', 'Gaubendach', 'roof', 'C', box(g.x0 - 200, -300, gtop + 50, g.x1 + 200, g.depth + 200, gtop + 250));
   }
+  /** the Spitzboden floor left out over the rooms open to the roof */
+  const openRects = rf?.openCeiling ?? [];
+  const withoutOpen = (s: Solid, z0: number, z1: number) =>
+    openRects.reduce((acc, r) => solidSub(acc, box(r[0], r[1], z0 - 1, r[2], r[3], z1 + 1)), s);
   if (rf?.ties) {
     // boards on the ties between the purlins, insulation between the ties, the lining under
     // them from slope to slope; the trimmers leave their opening
@@ -521,27 +606,71 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
     const y1 = p.houseD - p.tOut - uPi;
     let deck = box(p.tOut, y0, zTt, p.houseW - p.tOut, y1, zTt + ti.deck);
     for (const w of trims) deck = solidSub(deck, box(w.xa + ti.b, w.y0, zTt - 1, w.xb - ti.b, w.y1, zTt + ti.deck + 1));
-    add('DG', 'Spitzboden Bretter', 'slab', rf.tag, withoutFlues(deck));
+    add('DG', 'Spitzboden Bretter', 'slab', rf.tag, withoutFlues(withoutOpen(deck, zTt, zTt + ti.deck)));
     if (ti.insulation) {
       let ins = box(p.tOut, y0, zTb, p.houseW - p.tOut, y1, zTt);
       for (const x of spX) ins = solidSub(ins, box(x - ti.b, y0 - 1, zTb - 1, x + rb + ti.b, y1 + 1, zTt + 1));
       for (const w of trims) ins = solidSub(ins, box(w.xa + ti.b, w.y0 - rb, zTb - 1, w.xb - ti.b, w.y1 + rb, zTt + 1));
-      add('DG', 'Dämmung zwischen den Zangen', 'slab', rf.tag, withoutFlues(ins));
+      add('DG', 'Dämmung zwischen den Zangen', 'slab', rf.tag, withoutFlues(withoutOpen(ins, zTb, zTt)));
     }
     if (ti.lining > 0) {
       const uF = (zCeil - zK) / tr; // where the ceiling meets the underside of the rafters
       let lining = box(p.tOut, p.tOut + uF, zCeil, p.houseW - p.tOut, p.houseD - p.tOut - uF, zTb);
       for (const w of trims) lining = solidSub(lining, box(w.xa + ti.b, w.y0, zCeil - 1, w.xb - ti.b, w.y1, zTb + 1));
-      add('DG', 'Gipskarton unter den Zangen', 'slab', rf.tag, withoutFlues(lining));
+      add('DG', 'Gipskarton unter den Zangen', 'slab', rf.tag, withoutFlues(withoutOpen(lining, zCeil, zTb)));
     }
   } else if (rf) {
     // between the purlins
-    add('DG', 'Holzbalkendecke Spitzboden', 'slab', 'B', withoutFlues(
-      box(p.tOut, p.tOut + uPi, p.ogCeil, p.houseW - p.tOut, p.houseD - p.tOut - uPi, p.ogCeil + 200)));
+    add('DG', 'Holzbalkendecke Spitzboden', 'slab', 'B', withoutFlues(withoutOpen(
+      box(p.tOut, p.tOut + uPi, p.ogCeil, p.houseW - p.tOut, p.houseD - p.tOut - uPi, p.ogCeil + 200),
+      p.ogCeil, p.ogCeil + 200)));
   } else {
     const ys = p.tOut + (p.ogCeil - (zOG + p.kniestock)) / tanRoof() + 100;
     add('DG', 'Holzbalkendecke Spitzboden', 'slab', 'B',
       withoutFlues(box(p.tOut, ys, p.ogCeil, p.houseW - p.tOut, p.houseD - ys, p.ogCeil + 200)));
+  }
+  if (rf && (rf.cladding ?? 0) > 0) {
+    // plasterboard under the rafters, insulation between them: from the eave wall up to the
+    // purlins, over the open rooms on to the ridge - 200 mm beyond their edges, over the walls
+    // around them; dormers, trimmers, purlins and chimneys stay free
+    const ct = rf.cladding ?? 0;
+    const zTop = zr(uR) + dzT + 1000;
+    const yIn = p.houseD - p.tOut;
+    const sheet = (side: 'N' | 'S', x0: number, x1: number, ua: number, ub: number) =>
+      band(side, x0, x1, ua, ub, zr(ua) - ct, zr(ub) - ct, zr(ua), zr(ub));
+    let clad: Solid = [];
+    for (const side of ['S', 'N'] as const) {
+      clad = solidUnion(clad, sheet(side, p.tOut, p.houseW - p.tOut, 0, uPn));
+      for (const r of openRects) {
+        const [ra, rz] = side === 'S' ? [r[1] - p.tOut, r[3] - p.tOut] : [yIn - r[3], yIn - r[1]];
+        const ua = Math.max(0, ra - 200);
+        const ub = Math.min(uR, rz + 200);
+        if (ua < ub) {
+          clad = solidUnion(clad, sheet(side, Math.max(p.tOut, r[0] - 200), Math.min(p.houseW - p.tOut, r[2] + 200), ua, ub));
+        }
+      }
+    }
+    // in a dormer: under its rafters from the front to where the trimmed rafters start again,
+    // there a plumb face down to the sheet under the main rafters. The rafter stubs under the
+    // front (cut level with zC, ending where their underside reaches it) stay boxed in by the
+    // sheet below and a board on top; the boundary rafters get a board on their inner face.
+    const uLo = rf.ties ? Math.min(uPn - 500, uTb - 100) : uPn - 500;
+    const uS = hr / tr;
+    for (const d of dormers) {
+      const [xa, xb] = [d.x0 + rb, d.x1 - rb];
+      const u1 = Math.min(uLo, d.uA);
+      const tf = d.frontT;
+      clad = solidSub(clad, band(d.side, xa, xb, uS, u1, zOG, zOG, zTop, zTop));
+      clad = solidUnion(clad, band(d.side, xa, xb, tf, uS, zC, zC, zC + ct, zC + ct));
+      clad = solidUnion(clad, band(d.side, xa, xb, tf, u1, zd(d, tf) - ct, zd(d, u1) - ct, zd(d, tf), zd(d, u1)));
+      // plumb board in front of the rafter ends at u1, not in their plane
+      clad = solidUnion(clad, band(d.side, xa, xb, u1 - ct, u1, zr(u1 - ct) - ct, zr(u1) - ct, zd(d, u1) - ct, zd(d, u1) - ct));
+      for (const [s0, s1] of [[xa, xa + ct], [xb - ct, xb]]) {
+        clad = solidUnion(clad, band(d.side, s0, s1, tf, u1, zr(tf) - ct, zr(u1) - ct, zr(tf) + hr, zr(u1) + hr));
+      }
+    }
+    for (const w of trims) clad = solidSub(clad, band(w.side, w.xa, w.xb, w.ua, w.ub, zOG, zOG, zTop, zTop));
+    add('DG', 'Gipskarton unter den Sparren', 'slab', rf.tag, withoutFlues(solidSub(clad, purlinCut)));
   }
   // the heads start where the OG walls end - the chimney below them is walls
   (src.chimneys ?? []).forEach((c, i) => add('DACH', c.name, 'wall', c.tag, solidSub(flues[i], underRoofG)));

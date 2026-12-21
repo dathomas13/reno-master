@@ -123,6 +123,17 @@ export function checkSource(src: HouseSource): CheckResult {
         if (o.leaf === false) errors.push(`${label}: eine Schiebetür ohne Türblatt (leaf: false) geht nicht.`);
       }
       if (o.leaf === false && o.kind !== 'door') errors.push(`${label}: leaf gibt es nur an Türen.`);
+      if (o.glass !== undefined && o.kind !== 'door') errors.push(`${label}: glass gibt es nur an Türen (Fenster sind immer verglast).`);
+      if (o.glass && (o.slide || o.leaf === false)) errors.push(`${label}: glass geht nicht mit einer Schiebetür oder ohne Türblatt.`);
+      if (o.wings !== undefined) {
+        if (!(o.kind === 'window' || (o.kind === 'door' && o.glass))) {
+          errors.push(`${label}: wings gibt es nur an Fenstern und Glastüren.`);
+        } else if (o.frame) {
+          errors.push(`${label}: wings geht nicht mit frame.`);
+        } else if (!((o.to - o.from) / o.wings > 300)) {
+          errors.push(`${label}: bei ${o.wings} Flügeln wird jeder schmaler als 30 cm.`);
+        }
+      }
       // a sliding door's rail sits 50 mm over the hole
       const top = o.sill + o.height + (o.slide ? 50 : 0);
       if (clear !== null && o.kind !== 'passage' && top > clear) {
@@ -199,6 +210,14 @@ export function checkSource(src: HouseSource): CheckResult {
       if (!(y0 < y1)) errors.push(`${where}: y[0] muss kleiner als y[1] sein.`);
       else if (!((y0 > p.tOut && y1 <= ridgeY) || (y0 >= ridgeY && y1 < p.houseD - p.tOut))) {
         errors.push(`${where}: die Öffnung muss ganz auf einer Seite des Firsts und innerhalb der Außenwände liegen.`);
+      }
+    });
+    if (rf.cladding !== undefined && !(rf.cladding >= 0 && rf.cladding <= 200)) {
+      errors.push('roofFrame.cladding: Dicke von 0 bis 200 mm erwartet.');
+    }
+    (rf.openCeiling ?? []).forEach((r, i) => {
+      if (!(r[0] >= p.tOut && r[2] <= p.houseW - p.tOut && r[1] >= p.tOut && r[3] <= p.houseD - p.tOut)) {
+        errors.push(`roofFrame.openCeiling[${i}]: das Rechteck muss innerhalb der Außenwände liegen.`);
       }
     });
   }

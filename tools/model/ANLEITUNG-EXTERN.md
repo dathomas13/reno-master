@@ -82,6 +82,7 @@ Fläche), `EG_TREPPE`, entsprechend für `KG`, `OG` und `GAR`.
       "x0": 0, "y0": 0, "x1": 8505, "y1": 400,   // Grundriss-Rechteck, x0<x1, y0<y1
       "tag": "A",                        // A gemessen | B abgeleitet | C Annahme
       "tragend": true,                   // optional; ohne Angabe: Dicke >= 240 mm
+      "h": 900,                          // optional: niedrige Wand (Lichtschacht, Wange am Kellerabgang), Höhe über Geschossboden
       "note": "Aufmaß 09/2026",          // optional, frei
       "openings": [
         {
@@ -93,6 +94,8 @@ Fläche), `EG_TREPPE`, entsprechend für `KG`, `OG` und `GAR`.
           "frame": { "t": 60, "out": 350, "in": 0 },  // optional, nur window: tiefer Rahmen (Sitzfenster)
           "slide": { "open": "W", "face": "N" },      // optional, nur door: Schiebetür (siehe unten)
           "leaf": false,                 // optional, nur door: Durchbruch ohne Türblatt
+          "glass": true,                 // optional, nur door: verglaste Tür mit Rahmen (Balkon-, Terrassentür)
+          "wings": 2,                    // optional, Fenster und Glastür: Flügel nebeneinander, Pfosten dazwischen
           "note": "Wohnzimmer"
         }
       ]
@@ -120,6 +123,8 @@ Fläche), `EG_TREPPE`, entsprechend für `KG`, `OG` und `GAR`.
                            "deck": 24,                // Bretter des Spitzbodens auf den Zangen
                            "insulation": false, "lining": 0 },   // Dämmung zwischen den Zangen, Gipskarton darunter (0 = keiner)
                  "trimmers": [ { "rafters": [14, 18], "y": [7005, 7615] } ],   // optional: Wechsel, Öffnung in y zwischen Sparren 14 und 18
+                 "cladding": 40,                      // optional: Gipskarton so dick unter den Sparren, 0 = Sparren sichtbar
+                 "openCeiling": [[400, 400, 4840, 5800]],   // optional: Räume ohne Spitzbodenboden, offen bis unters Dach
                  "tag": "B" },
   "dormers": [                              // optional, nur mit roofFrame: Schleppgauben
     { "side": "N", "rafters": [10, 16],     // Seite N|S, von Sparren 10 bis 16 (von Westen gezählt)
@@ -150,7 +155,8 @@ Fläche), `EG_TREPPE`, entsprechend für `KG`, `OG` und `GAR`.
   nicht, und die App kann sie nicht bauen.
 - Die Höhe ergibt sich aus dem Geschoss: KG und EG raumhoch bis unter die Decke, OG bis
   unter die Dachschräge (Süd- und Nordaußenwand nur Kniestock), Garage mit 4 % Gefälle.
-  Es gibt kein Höhenfeld.
+  Nur niedrigere Wände tragen eine Höhe `h` über dem Geschossboden, etwa die Wangen eines
+  Kellerabgangs oder ein Lichtschacht vor dem Haus. Deren Boden und Gitter sind `landings`.
 - Wände dürfen sich an Ecken und Stößen überlappen. Die App schneidet die Überlappung
   selbst weg, Vorrang haben Außenwände, dann dicke vor dünnen. Jedes Wandende soll eine
   andere Wand berühren. Ein freies Ende meldet die App als Hinweis.
@@ -168,6 +174,11 @@ Fläche), `EG_TREPPE`, entsprechend für `KG`, `OG` und `GAR`.
 - Sie müssen innerhalb der Wand liegen (`x0 ≤ from < to ≤ x1` bzw. mit y). Sonst lehnt die
   App den Import ab.
 - `sill` und `height` zählen ab dem Geschossboden (KG −2750, EG 0, OG 2750, GAR −1360).
+- Jedes Fenster bekommt einen weißen Rahmen (7 cm Ansicht, 8 cm tief) mitten in der Wand.
+  `wings` teilt es in so viele gleich breite Flügel mit Pfosten dazwischen. Eine Tür mit
+  `"glass": true` ist eine Glastür mit demselben Rahmen, etwa eine zweiflügelige
+  Terrassentür `{"kind": "door", …, "glass": true, "wings": 2}`. Wohin sie aufgeht, zeigt
+  das Modell nicht. Das gehört in `note`.
 - `frame` (nur Fenster, optional) kleidet die Öffnung mit einem Rahmenkasten aus Brettern
   der Stärke `t` aus – etwa für ein Sitzfenster. `out` ist, wie weit er außen vor der Wand
   steht, `in`, wie weit er innen hineinragt (beide ohne Angabe 0); außen heißt: von der
@@ -222,7 +233,12 @@ zwischen den Pfetten. Mit `ties` hängen unter den Pfetten Zangen von Sparren zu
 Brett links und rechts, an der Pfette um `notch` ausgeklinkt, die Enden im Dachwinkel `play`
 unter der Sparrenoberkante abgeschnitten; statt der Spitzbodendecke liegen dann Bretter auf den
 Zangen, wahlweise mit Dämmung dazwischen und Gipskarton darunter, und die Innenwände enden
-unter den Zangen. Ein Eintrag in `trimmers` unterbricht die Sparren zwischen den beiden
+unter den Zangen. Mit `cladding` hängt unter den Sparren Gipskarton dieser Dicke (Zwischensparrendämmung), von
+der Traufwand bis zu den Mittelpfetten und in Schleppgauben unter deren Sparren. Im OG sieht
+man dann keine Sparren mehr, Pfetten, Stützen und Zangen bleiben sichtbar. Über den Rechtecken
+in `openCeiling` (Innenkanten eines Raums) fehlt der Spitzbodenboden samt Dämmung und
+Gipskarton. Der Raum ist bis unter den First offen, die Verkleidung läuft dort bis zum First,
+und die Innenwände um den Raum gehen bis unters Dach. Ein Eintrag in `trimmers` unterbricht die Sparren zwischen den beiden
 genannten über der Öffnung `y` (ganz auf einer Seite des Firsts) und die Zangen darunter und
 setzt oben und unten je einen Wechsel ein. Eine Schleppgaube steht mit ihrer Front innen hinter der Traufwand auf
 den dort waagrecht abgeschnittenen Sparren; ihre Sparren liegen hinten auf den Hauptsparren

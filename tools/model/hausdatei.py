@@ -69,7 +69,7 @@ def load(variant: str) -> dict:
     for w in doc["walls"]:
         walls.append(dict(floor=w["floor"], name=w["name"], x0=w["x0"], y0=w["y0"],
                           x1=w["x1"], y1=w["y1"], tag=w.get("tag", "A"), id=w["id"],
-                          tragend=w.get("tragend")))
+                          tragend=w.get("tragend"), h=w.get("h")))
         start = w["x0"] if along_x(w) else w["y0"]
         for o in w.get("openings", []):
             openings.append(dict(floor=w["floor"], wall=w["name"],
@@ -77,7 +77,8 @@ def load(variant: str) -> dict:
                                  a0=o["from"] - start, width=o["to"] - o["from"],
                                  sill=o.get("sill", 0), height=o.get("height", 0),
                                  tag=o.get("tag", "C"), frame=o.get("frame"),
-                                 slide=o.get("slide"), leaf=o.get("leaf", True)))
+                                 slide=o.get("slide"), leaf=o.get("leaf", True),
+                                 glass=o.get("glass", False), wings=o.get("wings", 1)))
     ns["WALLS"], ns["OPENINGS"] = walls, openings
 
     ns["STAIRS"] = [dict(s) for s in doc.get("stairs", [])]
@@ -98,7 +99,8 @@ def load(variant: str) -> dict:
             b=rf["ties"].get("b", 50), h=rf["ties"].get("h", 160), notch=rf["ties"].get("notch", 40),
             play=rf["ties"].get("play", 20), deck=rf["ties"].get("deck", 24),
             insulation=rf["ties"].get("insulation") is True, lining=rf["ties"].get("lining", 0)),
-        trimmers=[dict(rafters=tuple(t["rafters"]), y=tuple(t["y"])) for t in rf.get("trimmers", [])])
+        trimmers=[dict(rafters=tuple(t["rafters"]), y=tuple(t["y"])) for t in rf.get("trimmers", [])],
+        cladding=rf.get("cladding", 0), open_ceiling=[tuple(r) for r in rf.get("openCeiling", [])])
     ns["DORMERS"] = [dict(side=d["side"], rafters=tuple(d["rafters"]), front_h=d["frontH"],
                           front_t=d.get("frontT", 200), pitch=d["pitch"], overhang=d.get("overhang", 0),
                           windows=[tuple(x) for x in d.get("windows", [])], sill_h=d.get("sillH", 120),

@@ -52,6 +52,7 @@ export function diffSources(base: HouseSource | null, next: HouseSource): Source
     if (before.floor !== w.floor) changes.push(`Wand ${w.id}: Geschoss ${before.floor} → ${w.floor}`);
     if (before.tag !== w.tag) changes.push(`Wand ${wallLabel(w)}: Konfidenz ${before.tag} → ${w.tag}`);
     if (before.tragend !== w.tragend) changes.push(`Wand ${wallLabel(w)}: tragend ${before.tragend ?? 'automatisch'} → ${w.tragend ?? 'automatisch'}`);
+    if (before.h !== w.h) changes.push(`Wand ${wallLabel(w)}: Höhe ${before.h ?? 'Geschoss'} → ${w.h ?? 'Geschoss'}`);
     const oldOpenings = (before.openings ?? []).map((o) => JSON.stringify({ ...o, note: undefined }));
     const newOpenings = (w.openings ?? []).map((o) => JSON.stringify({ ...o, note: undefined }));
     const removed = (before.openings ?? []).filter((_, i) => !newOpenings.includes(oldOpenings[i]));

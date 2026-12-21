@@ -13,7 +13,7 @@ import type * as THREE_NS from 'three';
 export type ThreeNamespace = typeof THREE_NS;
 
 export type Layer = 'KG' | 'EG' | 'OG' | 'DG' | 'STUHL' | 'DACH' | 'GAR';
-export type PrimKind = 'wall' | 'slab' | 'roof' | 'glass' | 'door' | 'stair' | 'rail';
+export type PrimKind = 'wall' | 'slab' | 'roof' | 'glass' | 'door' | 'stair' | 'rail' | 'frame';
 export type Confidence = 'A' | 'B' | 'C';
 
 export interface ScenePrim {
@@ -97,6 +97,8 @@ const KIND_COLOR: Record<PrimKind, number> = {
   door: 0x7a5a3a,
   stair: 0xa88a5c,
   rail: 0x2b2f34,
+  // window and door frames: white as built, set off from the wall by their depth and edges
+  frame: 0xf7f7f4,
 };
 
 const TAG_COLOR: Record<Confidence, number> = { A: 0xd9d3c5, B: 0xc9b990, C: 0xb8845a };

@@ -382,6 +382,31 @@ def triangulate(solid):
 
 
 # --------------------------------------------------------------------------- scene
+FRAME_W = 70     # Ansichtsbreite eines Fenster- oder Glastürrahmens
+FRAME_D = 80     # seine Tiefe um die Scheibe
+POST_W = 90      # Pfosten zwischen zwei Flügeln
+
+
+def glazed_parts(piece, a0, a1, z0, z1, mid, wings):
+    """A frame FRAME_W wide around a glazed area a0..a1 x z0..z1 and FRAME_D deep around the
+    pane, a post POST_W wide between each two of `wings` leaves, and the panes between them,
+    40 thick; `piece` places a range along the opening, a depth range and a height range."""
+    d0, d1 = mid - FRAME_D / 2, mid + FRAME_D / 2
+    frame = solid_union(piece(a0, a1, d0, d1, z0, z0 + FRAME_W), piece(a0, a1, d0, d1, z1 - FRAME_W, z1))
+    frame = solid_union(frame, piece(a0, a0 + FRAME_W, d0, d1, z0 + FRAME_W, z1 - FRAME_W))
+    frame = solid_union(frame, piece(a1 - FRAME_W, a1, d0, d1, z0 + FRAME_W, z1 - FRAME_W))
+    edges = [a0 + FRAME_W]
+    for k in range(1, wings):
+        c = a0 + ((a1 - a0) * k) / wings
+        frame = solid_union(frame, piece(c - POST_W / 2, c + POST_W / 2, d0, d1, z0 + FRAME_W, z1 - FRAME_W))
+        edges += [c - POST_W / 2, c + POST_W / 2]
+    edges.append(a1 - FRAME_W)
+    glass = []
+    for k in range(0, len(edges), 2):
+        glass = glass + piece(edges[k], edges[k + 1], mid - 20, mid + 20, z0 + FRAME_W, z1 - FRAME_W)
+    return frame, glass
+
+
 def build(m, variant: str, version: str, note: str) -> dict:
     zu = m.roof_z_under
     ridge = m.HOUSE_D / 2
@@ -419,6 +444,7 @@ def build(m, variant: str, version: str, note: str) -> dict:
             return prism(x0, x1, y_in - ub, y_in - ua, lo_b, lo_a, hi_b, hi_a)
         return prism(x0, x1, m.T_OUT + ua, m.T_OUT + ub, lo_a, lo_b, hi_a, hi_b)
 
+    purlin_cut = []                              # die Pfetten und alles darüber - dort enden die Innenwände
     if rf:
         hr = rf["rafter_h"] / math.cos(math.radians(m.ROOF_PITCH))
         hs = dz_t - hr                           # Dachhaut (Lattung + Deckung) über den Sparren
@@ -461,8 +487,10 @@ def build(m, variant: str, version: str, note: str) -> dict:
             under_roof_g = solid_sub(under_roof_g, box(-ov - 1, m.T_OUT + u_pi, m.OG_CEIL, m.HOUSE_W + ov + 1,
                                                        m.HOUSE_D - m.T_OUT - u_pi, z_high))
         for side in ("S", "N"):
-            under_roof_g = solid_sub(under_roof_g, band(side, -ov - 1, m.HOUSE_W + ov + 1, u_pn, u_pi,
-                                                        z_pt - rf["purlin_h"], z_pt - rf["purlin_h"], z_high, z_high))
+            cut = band(side, -ov - 1, m.HOUSE_W + ov + 1, u_pn, u_pi,
+                       z_pt - rf["purlin_h"], z_pt - rf["purlin_h"], z_high, z_high)
+            purlin_cut = purlin_cut + cut
+            under_roof_g = solid_sub(under_roof_g, cut)
         for d in dormers:
             # between the cheeks, behind the front and in front of the purlin only - walls must
             # not grow into a cheek, the front or the purlin
@@ -540,6 +568,9 @@ def build(m, variant: str, version: str, note: str) -> dict:
             if o.get("slide"):
                 out += slide_parts(w, o, z0)
                 continue
+            if o["kind"] == "window" or o.get("glass"):
+                out += glazed(w, o, z0, name if o["kind"] == "window" else f'Glastür {o["width"]}×{o["height"]}')
+                continue
             if along:
                 ym = (w["y0"] + w["y1"]) / 2
                 s = box(w["x0"] + a, ym - 20, z0 + o["sill"],
@@ -573,10 +604,23 @@ def build(m, variant: str, version: str, note: str) -> dict:
         boards = solid_union(piece(a0, a1, d0, d1, zs, zs + t), piece(a0, a1, d0, d1, zh - t, zh))
         boards = solid_union(boards, piece(a0, a0 + t, d0, d1, zs + t, zh - t))
         boards = solid_union(boards, piece(a1 - t, a1, d0, d1, zs + t, zh - t))
-        res = [(f"Fensterrahmen {o['width']}×{o['height']}", "door", o["tag"], boards)]
+        res = [(f"Fensterrahmen {o['width']}×{o['height']}", "frame", o["tag"], boards)]
         glass = piece(a0 + t / 2, a1 - t / 2, g0, g0 + 40, zs + t / 2, zh - t / 2)
         res.append((name, "glass", o["tag"], glass))
         return res
+
+    def glazed(w, o, z0, name):
+        """A window or glass door in the middle of its wall: frame, posts between the leaves, panes."""
+        along = (w["x1"] - w["x0"]) >= (w["y1"] - w["y0"])
+        mid = (w["y0"] + w["y1"]) / 2 if along else (w["x0"] + w["x1"]) / 2
+        a0 = (w["x0"] if along else w["y0"]) + o["a0"]
+
+        def piece(p0, p1, q0, q1, z_0, z_1):
+            return box(p0, q0, z_0, p1, q1, z_1) if along else box(q0, p0, z_0, q1, p1, z_1)
+        frame, glass = glazed_parts(piece, a0, a0 + o["width"], z0 + o["sill"], z0 + o["sill"] + o["height"],
+                                    mid, o.get("wings", 1))
+        frame_name = f'{"Fensterrahmen" if o["kind"] == "window" else "Türrahmen"} {o["width"]}×{o["height"]}'
+        return [(frame_name, "frame", o["tag"], frame), (name, "glass", o["tag"], glass)]
 
     def slide_leaves(w, o):
         """The leaves of a sliding door as (start, end, direction) along the wall: one leaf
@@ -623,12 +667,30 @@ def build(m, variant: str, version: str, note: str) -> dict:
         th = min(w["x1"] - w["x0"], w["y1"] - w["y0"])
         return (0 if w["name"].startswith("Außenwand") else 1 if th >= 240 else 2, -th)
 
+    def open_wall_top(w):
+        """The part of an inner OG wall along a room open to the roof (roofFrame.openCeiling),
+        as a column: it goes up to the rafters instead of ending under the Spitzboden floor."""
+        out = []
+        if w["floor"] != "OG" or w["name"].startswith("Außenwand"):
+            return out
+        t = min(w["x1"] - w["x0"], w["y1"] - w["y0"]) + 1
+        for r in (rf["open_ceiling"] if rf else []):
+            x0, x1 = max(w["x0"], r[0] - t), min(w["x1"], r[2] + t)
+            y0, y1 = max(w["y0"], r[1] - t), min(w["y1"], r[3] + t)
+            if x0 < x1 and y0 < y1:
+                out = solid_union(out, box(x0, y0, m.Z_OG - 500, x1, y1, z_high))
+        return out
+
     def build_floor_walls(floor, z0, z1, clip=None, clip_out=None):
         done = []
         for w in sorted([w for w in m.WALLS if w["floor"] == floor], key=wall_priority):
-            s = wall_solid(w, z0, z1)
+            s = wall_solid(w, z0, z1 if w.get("h") is None else min(z1, z0 + w["h"]))
             if clip is not None:
-                s = solid_inter(s, clip_out if w["name"].startswith("Außenwand") else clip)
+                c = clip_out if w["name"].startswith("Außenwand") else clip
+                up = open_wall_top(w)
+                if up:
+                    c = solid_union(c, solid_sub(solid_inter(up, under_roof), purlin_cut))
+                s = solid_inter(s, c)
             for d in done:
                 s = solid_sub(s, d)                   # remove overlaps at crossings
             th = min(w["x1"] - w["x0"], w["y1"] - w["y0"])
@@ -788,8 +850,11 @@ def build(m, variant: str, version: str, note: str) -> dict:
                 for wd, gap in d["windows"]:
                     front = solid_sub(front, band(side, cx, cx + wd, -10, tf + 10, z_lo, z_lo, z_hi, z_hi))
                     if d["glass"]:
-                        add("DACH", f"Gaubenfenster {wd}", "glass", d["tag"],
-                            band(side, cx, cx + wd, tf / 2 - 20, tf / 2 + 20, z_lo, z_lo, z_hi, z_hi))
+                        def piece(p0, p1, q0, q1, z_0, z_1, side=side):
+                            return band(side, p0, p1, q0, q1, z_0, z_0, z_1, z_1)
+                        frame, glass = glazed_parts(piece, cx, cx + wd, z_lo, z_hi, tf / 2, 1)
+                        add("DACH", f"Gaubenfensterrahmen {wd}", "frame", d["tag"], frame)
+                        add("DACH", f"Gaubenfenster {wd}", "glass", d["tag"], glass)
                     cx += wd + gap
             add("DACH", f"{label} Front", "wall", d["tag"], front)
             for nm, x in (("West", x0), ("Ost", x1 - rb)):
@@ -814,8 +879,10 @@ def build(m, variant: str, version: str, note: str) -> dict:
         cx = g["x0"] + ch_w
         for wd, gap in g["windows"]:
             front = solid_sub(front, box(cx, -10, m.Z_OG + 900, cx + wd, 400, m.Z_OG + 2000))
-            add("DACH", f"Gaubenfenster {wd}", "glass", g["tag"],
-                box(cx, 160, m.Z_OG + 900, cx + wd, 200, m.Z_OG + 2000))
+            frame, glass = glazed_parts(lambda p0, p1, q0, q1, z_0, z_1: box(p0, q0, z_0, p1, q1, z_1),
+                                        cx, cx + wd, m.Z_OG + 900, m.Z_OG + 2000, 180, 1)
+            add("DACH", f"Gaubenfensterrahmen {wd}", "frame", g["tag"], frame)
+            add("DACH", f"Gaubenfenster {wd}", "glass", g["tag"], glass)
             cx += wd + gap
         add("DACH", "Gaube Frontwand", "wall", g["tag"], solid_sub(front, under_roof))
         for name, x, t in (("Gaube Wange West", g["x0"], ch_w), ("Gaube Wange Ost", g["x1"] - ch_e, ch_e)):
@@ -823,6 +890,14 @@ def build(m, variant: str, version: str, note: str) -> dict:
                 prism(x, x + t, 0, g["depth"], m.Z_OG + m.KNIESTOCK, zu(g["depth"]), gtop + 50, gtop + 50))
         add("DACH", "Gaubendach", "roof", "C",
             box(g["x0"] - 200, -300, gtop + 50, g["x1"] + 200, g["depth"] + 200, gtop + 250))
+    # der Spitzbodenboden fehlt über den Räumen, die bis unters Dach offen sind
+    open_rects = rf["open_ceiling"] if rf else []
+
+    def without_open(s, z0, z1):
+        for r in open_rects:
+            s = solid_sub(s, box(r[0], r[1], z0 - 1, r[2], r[3], z1 + 1))
+        return s
+
     if rf and rf["ties"]:
         # Bretter auf den Zangen zwischen den Pfetten, Dämmung zwischen den Zangen, darunter
         # die Bekleidung von Schräge zu Schräge; die Wechsel lassen ihre Öffnung frei
@@ -831,28 +906,71 @@ def build(m, variant: str, version: str, note: str) -> dict:
         deck = box(m.T_OUT, y0, z_tt, m.HOUSE_W - m.T_OUT, y1, z_tt + ti["deck"])
         for w in trims:
             deck = solid_sub(deck, box(w["xa"] + ti["b"], w["y0"], z_tt - 1, w["xb"] - ti["b"], w["y1"], z_tt + ti["deck"] + 1))
-        add("DG", "Spitzboden Bretter", "slab", rf["tag"], without_flues(deck))
+        add("DG", "Spitzboden Bretter", "slab", rf["tag"], without_flues(without_open(deck, z_tt, z_tt + ti["deck"])))
         if ti["insulation"]:
             ins = box(m.T_OUT, y0, z_tb, m.HOUSE_W - m.T_OUT, y1, z_tt)
             for x in sp_x:
                 ins = solid_sub(ins, box(x - ti["b"], y0 - 1, z_tb - 1, x + rb + ti["b"], y1 + 1, z_tt + 1))
             for w in trims:
                 ins = solid_sub(ins, box(w["xa"] + ti["b"], w["y0"] - rb, z_tb - 1, w["xb"] - ti["b"], w["y1"] + rb, z_tt + 1))
-            add("DG", "Dämmung zwischen den Zangen", "slab", rf["tag"], without_flues(ins))
+            add("DG", "Dämmung zwischen den Zangen", "slab", rf["tag"], without_flues(without_open(ins, z_tb, z_tt)))
         if ti["lining"] > 0:
             u_f = (z_ceil - z_k) / tr   # wo die Decke auf die Unterkante der Sparren trifft
             lining = box(m.T_OUT, m.T_OUT + u_f, z_ceil, m.HOUSE_W - m.T_OUT, m.HOUSE_D - m.T_OUT - u_f, z_tb)
             for w in trims:
                 lining = solid_sub(lining, box(w["xa"] + ti["b"], w["y0"], z_ceil - 1, w["xb"] - ti["b"], w["y1"], z_tb + 1))
-            add("DG", "Gipskarton unter den Zangen", "slab", rf["tag"], without_flues(lining))
+            add("DG", "Gipskarton unter den Zangen", "slab", rf["tag"], without_flues(without_open(lining, z_ceil, z_tb)))
     elif rf:
         # zwischen den Mittelpfetten
-        add("DG", "Holzbalkendecke Spitzboden", "slab", "B", without_flues(
-            box(m.T_OUT, m.T_OUT + u_pi, m.OG_CEIL, m.HOUSE_W - m.T_OUT, m.HOUSE_D - m.T_OUT - u_pi, m.OG_CEIL + 200)))
+        add("DG", "Holzbalkendecke Spitzboden", "slab", "B", without_flues(without_open(
+            box(m.T_OUT, m.T_OUT + u_pi, m.OG_CEIL, m.HOUSE_W - m.T_OUT, m.HOUSE_D - m.T_OUT - u_pi, m.OG_CEIL + 200),
+            m.OG_CEIL, m.OG_CEIL + 200)))
     else:
         ys_ = m.T_OUT + (m.OG_CEIL - (m.Z_OG + m.KNIESTOCK)) / m.tan_roof() + 100
         add("DG", "Holzbalkendecke Spitzboden", "slab", "B",
             without_flues(box(m.T_OUT, ys_, m.OG_CEIL, m.HOUSE_W - m.T_OUT, m.HOUSE_D - ys_, m.OG_CEIL + 200)))
+    if rf and rf["cladding"] > 0:
+        # Gipskarton unter den Sparren, Dämmung dazwischen: von der Traufwand bis zu den Pfetten,
+        # über den offenen Räumen bis zum First - 200 mm über ihre Kanten, über die Wände um sie;
+        # Gauben, Wechsel, Pfetten und Kamine bleiben frei
+        ct = rf["cladding"]
+        z_top = zr(u_r) + dz_t + 1000
+        y_in = m.HOUSE_D - m.T_OUT
+
+        def sheet(side, x0, x1, ua, ub):
+            return band(side, x0, x1, ua, ub, zr(ua) - ct, zr(ub) - ct, zr(ua), zr(ub))
+        clad = []
+        for side in ("S", "N"):
+            clad = solid_union(clad, sheet(side, m.T_OUT, m.HOUSE_W - m.T_OUT, 0, u_pn))
+            for r in open_rects:
+                ra, rz = (r[1] - m.T_OUT, r[3] - m.T_OUT) if side == "S" else (y_in - r[3], y_in - r[1])
+                ua, ub = max(0, ra - 200), min(u_r, rz + 200)
+                if ua < ub:
+                    clad = solid_union(clad, sheet(side, max(m.T_OUT, r[0] - 200), min(m.HOUSE_W - m.T_OUT, r[2] + 200), ua, ub))
+        # in einer Gaube: unter ihren Sparren von der Front bis dorthin, wo die ausgewechselten
+        # Sparren wieder beginnen, dort lotrecht hinunter bis zur Bekleidung unter den Hauptsparren.
+        # Die Sparrenstummel unter der Front (bei z_c abgeschnitten, enden, wo ihre Unterkante z_c
+        # erreicht) bleiben eingekastet: Bekleidung darunter, Brett darauf; die Randsparren
+        # bekommen ein Brett an der Innenseite.
+        u_lo = min(u_pn - 500, u_tb - 100) if rf["ties"] else u_pn - 500
+        u_s = hr / tr
+        for d in dormers:
+            xa, xb = d["x0"] + rb, d["x1"] - rb
+            u1 = min(u_lo, d["u_a"])
+            tf = d["front_t"]
+            clad = solid_sub(clad, band(d["side"], xa, xb, u_s, u1, m.Z_OG, m.Z_OG, z_top, z_top))
+            clad = solid_union(clad, band(d["side"], xa, xb, tf, u_s, z_c, z_c, z_c + ct, z_c + ct))
+            clad = solid_union(clad, band(d["side"], xa, xb, tf, u1, zd(d, tf) - ct, zd(d, u1) - ct,
+                                          zd(d, tf), zd(d, u1)))
+            # senkrechtes Brett vor den Sparrenenden (bei u1), nicht in deren Ebene
+            clad = solid_union(clad, band(d["side"], xa, xb, u1 - ct, u1, zr(u1 - ct) - ct, zr(u1) - ct,
+                                          zd(d, u1) - ct, zd(d, u1) - ct))
+            for s0, s1 in ((xa, xa + ct), (xb - ct, xb)):
+                clad = solid_union(clad, band(d["side"], s0, s1, tf, u1, zr(tf) - ct, zr(u1) - ct,
+                                              zr(tf) + hr, zr(u1) + hr))
+        for w in trims:
+            clad = solid_sub(clad, band(w["side"], w["xa"], w["xb"], w["ua"], w["ub"], m.Z_OG, m.Z_OG, z_top, z_top))
+        add("DG", "Gipskarton unter den Sparren", "slab", rf["tag"], without_flues(solid_sub(clad, purlin_cut)))
     # die Köpfe beginnen, wo die OG-Wände enden - darunter ist der Kamin als Wände gezeichnet
     for c, f in zip(m.CHIMNEYS, flues):
         add("DACH", c["name"], "wall", c["tag"], solid_sub(f, under_roof_g))

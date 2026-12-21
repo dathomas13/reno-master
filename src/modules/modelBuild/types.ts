@@ -4,7 +4,7 @@
  * stays free of three.js and runs in a worker and in the plain-Node test fallback.
  */
 export type Layer = 'KG' | 'EG' | 'OG' | 'DG' | 'STUHL' | 'DACH' | 'GAR';
-export type PrimKind = 'wall' | 'slab' | 'roof' | 'glass' | 'door' | 'stair' | 'rail';
+export type PrimKind = 'wall' | 'slab' | 'roof' | 'glass' | 'door' | 'stair' | 'rail' | 'frame';
 export type Confidence = 'A' | 'B' | 'C';
 
 export interface BuiltPrim {
