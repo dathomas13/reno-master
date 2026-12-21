@@ -105,7 +105,16 @@ Fläche), `EG_TREPPE`, entsprechend für `KG`, `OG` und `GAR`.
   "stairs": [                            // gerade Läufe
     { "name": "Holztreppe EG→OG", "x0": 5015, "y0": 10470, "width": 1010,
       "steps": 14, "rise": 196.43, "run": 270, "z0": 0,
-      "direction": "-y", "tag": "B" }    // Laufrichtung +x | -x | +y | -y ab (x0, y0)
+      "direction": "-y", "tag": "B",     // Laufrichtung +x | -x | +y | -y ab (x0, y0)
+      "open": {                          // optional: offene Treppe statt massiver Stufen
+        "tread": 50,                     //   Stärke der Trittbretter
+        "rods": { "side": "left", "size": 20, "inset": 40, "top": 3750 },
+                                         //   je Stufe eine Vierkantstange (size) in Trittmitte, inset von der
+                                         //   Kante; vom Boden bis z = top, unter einer Decke nur bis zu ihr
+        "handrail": { "side": "right", "h": 900, "b": 40, "t": 90, "gap": 50, "from": 3, "to": 13 } } }
+                                         //   schräger Handlauf b×t, OK h über der Stufenvorderkante, gap von der
+                                         //   Kante, von Stufe from bis to (ab 0 gezählt, optional)
+                                         //   side: left | right, hinaufgehend gesehen
   ],
   "landings":       [ { "name": "Podest …", "x0": 400, "y0": 5130, "x1": 1455, "y1": 7365, "z": -1375, "tag": "A" } ],
   "slabOpenings":   { "EG": [0, 5130, 3615, 7365], "OG": [5015, 6690, 6025, 10050] },  // Treppenaugen [x0,y0,x1,y1]

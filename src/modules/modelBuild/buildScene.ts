@@ -419,9 +419,82 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
   for (const e of src.slabExtras) {
     add(e.floor as Layer, e.name, 'slab', e.tag, box(e.x0, e.y0, e.z0, e.x1, e.y1, e.z0 + p.slab));
   }
+  /**
+   * An open flight: loose tread boards, one rod per step on one side, a sloped handrail on
+   * one side. Everything in (u along the flight, v across it from its left edge seen
+   * walking up), then mapped to x/y.
+   */
+  const openStair = (s: SourceStair, floor: 'KG' | 'EG') => {
+    const o = s.open!;
+    const [dx, dy] = ({ '+x': [1, 0], '-x': [-1, 0], '+y': [0, 1], '-y': [0, -1] } as const)[s.direction];
+    // the flight's footprint: u from 0 at the bottom, v from 0 at its left edge
+    const rect = (u0: number, u1: number, v0: number, v1: number): [number, number, number, number] => {
+      if (dx) {
+        const [xa, xb] = dx > 0 ? [s.x0 + u0, s.x0 + u1] : [s.x0 - u1, s.x0 - u0];
+        const [ya, yb] = dx > 0 ? [s.y0 + s.width - v1, s.y0 + s.width - v0] : [s.y0 + v0, s.y0 + v1];
+        return [xa, ya, xb, yb];
+      }
+      const [ya, yb] = dy > 0 ? [s.y0 + u0, s.y0 + u1] : [s.y0 - u1, s.y0 - u0];
+      const [xa, xb] = dy > 0 ? [s.x0 + v0, s.x0 + v1] : [s.x0 + s.width - v1, s.x0 + s.width - v0];
+      return [xa, ya, xb, yb];
+    };
+    const vSpan = (side: 'left' | 'right', inset: number, size: number): [number, number] =>
+      side === 'left' ? [inset, inset + size] : [s.width - inset - size, s.width - inset];
+    const out: [string, PrimKind, Solid][] = [];
+    let treads: Solid = [];
+    for (let i = 0; i < s.steps; i += 1) {
+      const zt = s.z0 + (i + 1) * s.rise;
+      const [xa, ya, xb, yb] = rect(i * s.run, (i + 1) * s.run, 0, s.width);
+      treads = solidUnion(treads, box(xa, ya, zt - o.tread, xb, yb, zt));
+    }
+    out.push([s.name, 'stair', treads]);
+    if (o.rods) {
+      const r = o.rods;
+      const bottom = floor === 'KG' ? zKG : s.z0;
+      const upper = floor === 'KG' ? src.slabOpenings.EG : src.slabOpenings.OG;
+      const ceiling = (floor === 'KG' ? 0 : zOG) - p.slab;
+      let rods: Solid = [];
+      const [v0, v1] = vSpan(r.side, r.inset, r.size);
+      for (let i = 0; i < s.steps; i += 1) {
+        const um = (i + 0.5) * s.run;
+        const [xa, ya, xb, yb] = rect(um - r.size / 2, um + r.size / 2, v0, v1);
+        const inWell = upper !== undefined && xa >= upper[0] && xb <= upper[2] && ya >= upper[1] && yb <= upper[3];
+        rods = solidUnion(rods, box(xa, ya, bottom, xb, yb, inWell ? r.top : Math.min(r.top, ceiling)));
+      }
+      out.push([`${s.name} Stangen`, 'rail', rods]);
+    }
+    if (o.handrail) {
+      const h = o.handrail;
+      const [v0, v1] = vSpan(h.side, h.gap, h.b);
+      const ua = (h.from ?? 0) * s.run;
+      const ub = Math.min(h.to ?? s.steps - 1, s.steps - 1) * s.run;
+      // top of the rail: h above the line through the nosings (front edge of each tread)
+      const zTop = (u: number) => s.z0 + s.rise + (u * s.rise) / s.run + h.h;
+      let rail: Solid = [];
+      if (dy) {
+        const [xa, ya, xb, yb] = rect(ua, ub, v0, v1);
+        // prism slopes along y: values at y = ya and y = yb
+        const [za, zb] = dy > 0 ? [zTop(ua), zTop(ub)] : [zTop(ub), zTop(ua)];
+        rail = prism(xa, xb, ya, yb, za - h.t, zb - h.t, za, zb);
+      } else {
+        // along x the prism cannot slope: one level piece per step
+        for (let u = ua; u < ub - 1e-6; u += s.run) {
+          const u1 = Math.min(u + s.run, ub);
+          const [xa, ya, xb, yb] = rect(u, u1, v0, v1);
+          const zm = zTop((u + u1) / 2);
+          rail = solidUnion(rail, box(xa, ya, zm - h.t, xb, yb, zm));
+        }
+      }
+      out.push([`${s.name} Handlauf`, 'rail', rail]);
+    }
+    return out;
+  };
+
   for (const s of src.stairs) {
     const floor = s.z0 < 0 ? 'KG' : 'EG';
-    add(floor, s.name, 'stair', s.tag, stairSolid(s, floor));
+    if (s.open) {
+      for (const [name, kind, solid] of openStair(s, floor)) add(floor, name, kind, s.tag, solid);
+    } else add(floor, s.name, 'stair', s.tag, stairSolid(s, floor));
   }
   for (const l of src.landings) {
     add('KG', l.name, 'stair', l.tag, box(l.x0, l.y0, l.z - 150, l.x1, l.y1, l.z));

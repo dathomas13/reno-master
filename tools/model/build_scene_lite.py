@@ -736,9 +736,78 @@ def build(m, variant: str, version: str, note: str) -> dict:
     for e in getattr(m, "SLAB_EXTRAS", []):
         add(e["floor"], e["name"], "slab", e["tag"],
             box(e["x0"], e["y0"], e["z0"], e["x1"], e["y1"], e["z0"] + m.SLAB))
+    def open_stair(s, floor):
+        """Offene Treppe: lose Trittbretter, je Stufe eine Stange, schräger Handlauf.
+        u läuft die Treppe hinauf, v quer dazu ab ihrer linken Kante (hinaufgehend gesehen)."""
+        o = s["open"]
+        dx, dy = {"+x": (1, 0), "-x": (-1, 0), "+y": (0, 1), "-y": (0, -1)}[s["direction"]]
+
+        def rect(u0, u1, v0, v1):
+            if dx:
+                xa, xb = (s["x0"] + u0, s["x0"] + u1) if dx > 0 else (s["x0"] - u1, s["x0"] - u0)
+                ya, yb = ((s["y0"] + s["width"] - v1, s["y0"] + s["width"] - v0) if dx > 0
+                          else (s["y0"] + v0, s["y0"] + v1))
+                return xa, ya, xb, yb
+            ya, yb = (s["y0"] + u0, s["y0"] + u1) if dy > 0 else (s["y0"] - u1, s["y0"] - u0)
+            xa, xb = ((s["x0"] + v0, s["x0"] + v1) if dy > 0
+                      else (s["x0"] + s["width"] - v1, s["x0"] + s["width"] - v0))
+            return xa, ya, xb, yb
+
+        def v_span(side, inset, size):
+            return (inset, inset + size) if side == "left" else (s["width"] - inset - size, s["width"] - inset)
+
+        out = []
+        treads = []
+        for i in range(s["steps"]):
+            zt = s["z0"] + (i + 1) * s["rise"]
+            xa, ya, xb, yb = rect(i * s["run"], (i + 1) * s["run"], 0, s["width"])
+            treads = solid_union(treads, box(xa, ya, zt - o["tread"], xb, yb, zt))
+        out.append((s["name"], "stair", treads))
+        r = o.get("rods")
+        if r:
+            bottom = m.Z_KG if floor == "KG" else s["z0"]
+            upper = m.SLAB_OPENINGS.get("EG" if floor == "KG" else "OG")
+            ceiling = (0 if floor == "KG" else m.Z_OG) - m.SLAB
+            rods = []
+            v0, v1 = v_span(r["side"], r["inset"], r["size"])
+            for i in range(s["steps"]):
+                um = (i + 0.5) * s["run"]
+                xa, ya, xb, yb = rect(um - r["size"] / 2, um + r["size"] / 2, v0, v1)
+                in_well = (upper is not None and xa >= upper[0] and xb <= upper[2]
+                           and ya >= upper[1] and yb <= upper[3])
+                rods = solid_union(rods, box(xa, ya, bottom, xb, yb, r["top"] if in_well else min(r["top"], ceiling)))
+            out.append((s["name"] + " Stangen", "rail", rods))
+        h = o.get("handrail")
+        if h:
+            v0, v1 = v_span(h["side"], h["gap"], h["b"])
+            ua = h.get("from", 0) * s["run"]
+            ub = min(h.get("to", s["steps"] - 1), s["steps"] - 1) * s["run"]
+
+            def z_top(u):
+                return s["z0"] + s["rise"] + u * s["rise"] / s["run"] + h["h"]
+            rail = []
+            if dy:
+                xa, ya, xb, yb = rect(ua, ub, v0, v1)
+                za, zb = (z_top(ua), z_top(ub)) if dy > 0 else (z_top(ub), z_top(ua))
+                rail = prism(xa, xb, ya, yb, za - h["t"], zb - h["t"], za, zb)
+            else:
+                u = ua
+                while u < ub - 1e-6:
+                    u1 = min(u + s["run"], ub)
+                    xa, ya, xb, yb = rect(u, u1, v0, v1)
+                    zm = z_top((u + u1) / 2)
+                    rail = solid_union(rail, box(xa, ya, zm - h["t"], xb, yb, zm))
+                    u += s["run"]
+            out.append((s["name"] + " Handlauf", "rail", rail))
+        return out
+
     for s in m.STAIRS:
         floor = "KG" if s["z0"] < 0 else "EG"
-        add(floor, s["name"], "stair", s["tag"], stair_solid(s, floor))
+        if s.get("open"):
+            for name, kind, solid in open_stair(s, floor):
+                add(floor, name, kind, s["tag"], solid)
+        else:
+            add(floor, s["name"], "stair", s["tag"], stair_solid(s, floor))
     for l in m.LANDINGS:
         add("KG", l["name"], "stair", l["tag"],
             box(l["x0"], l["y0"], l["z"] - 150, l["x1"], l["y1"], l["z"]))

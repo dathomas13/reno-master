@@ -8,6 +8,11 @@ Stichpunkte von je ein bis zwei Zeilen. Keine Begründungen, keine Dateinamen, k
 Testzahlen – das gehört in den Commit. Fehlt eine Version hier, nimmt der Build die
 Commit-Nachricht, und die liest sich im Banner auch so.
 
+## 0.97.0 – Offene Treppen im 3D-Modell
+
+- Treppen können jetzt als offene Treppe gezeichnet werden: einzelne Trittbretter, Stangen
+  vom Boden bis zur Decke und ein Handlauf an der Wand.
+
 ## 0.96.0 – Fensterrahmen, Glastüren, offene Dachräume
 
 - Fenster und Glastüren haben im 3D weiße Rahmen, Glastüren auch mit zwei Flügeln.

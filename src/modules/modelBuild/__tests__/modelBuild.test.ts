@@ -127,6 +127,36 @@ describe('the house file', () => {
     }
   });
 
+  // testdata/ist-treppe-offen.json: build_scene_lite.py on haus-ist.json with the stairs in `open`
+  // ({stair name: open}) built as open flights - rebuild it the same way if the builders change
+  it('builds open stairs with treads, rods and handrail the same way as tools/model/build_scene_lite.py', () => {
+    const reference = JSON.parse(read('ist-treppe-offen.json'));
+    const doc = JSON.parse(read('haus-ist.json'));
+    for (const s of doc.stairs as { name: string; open?: object }[]) {
+      if (reference.open[s.name]) s.open = reference.open[s.name];
+    }
+    const parsed = parseSource(JSON.stringify(doc));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const scene = buildScene(parsed.source, { version: parsed.source.version, note: '', generatedAt: '2026-12-21' });
+    expect(scene.prims.map((prim) => `${prim.name} ${prim.kind}`))
+      .toEqual(reference.prims.map((prim: { name: string; kind: string }) => `${prim.name} ${prim.kind}`));
+    expect(scene.prims.some((prim) => prim.name === 'Holztreppe EG→OG Handlauf')).toBe(true);
+    expect(scene.prims.some((prim) => prim.name === 'Treppe KG→EG Lauf 1 Stangen')).toBe(true);
+    for (let i = 0; i < reference.prims.length; i += 1) {
+      expect(JSON.stringify(scene.prims[i].v) === JSON.stringify(reference.prims[i].v)).toBe(true);
+      expect(JSON.stringify(scene.prims[i].t) === JSON.stringify(reference.prims[i].t)).toBe(true);
+      expect(scene.prims[i].bb).toEqual(reference.prims[i].bb);
+    }
+  });
+
+  it('refuses an open stair with a side other than left or right', () => {
+    const doc = JSON.parse(read('haus-ist.json'));
+    doc.stairs[2].open = { tread: 50, rods: { side: 'links', size: 20, inset: 40, top: 3750 } };
+    const parsed = parseSource(JSON.stringify(doc));
+    expect(!parsed.ok && parsed.errors.join()).toMatch('rods.side: left oder right');
+  });
+
   it('refuses dormers without a roof frame and dormers that miss the rafters', () => {
     const doc = JSON.parse(read('haus-ist.json'));
     const dormer = { side: 'N', rafters: [10, 16], frontH: 1300, pitch: 17 };

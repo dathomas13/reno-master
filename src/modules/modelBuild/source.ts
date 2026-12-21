@@ -81,6 +81,20 @@ export interface SourceStair {
   z0: number;
   direction: '+x' | '-x' | '+y' | '-y';
   tag: Tag;
+  /** optional: open flight of loose boards instead of solid steps (ANLEITUNG-EXTERN.md) */
+  open?: SourceOpenStair;
+}
+
+/** Sides are seen walking up the flight. */
+export type StairSide = 'left' | 'right';
+
+export interface SourceOpenStair {
+  /** board thickness of each tread */
+  tread: number;
+  /** one square rod per step, from the floor up to top (or the ceiling where there is one) */
+  rods?: { side: StairSide; size: number; inset: number; top: number };
+  /** sloped handrail, h above the nosing line, from step `from` to step `to` (0-based) */
+  handrail?: { side: StairSide; h: number; b: number; t: number; gap: number; from?: number; to?: number };
 }
 
 export interface SourceLanding { name: string; x0: number; y0: number; x1: number; y1: number; z: number; tag: Tag }
@@ -378,6 +392,31 @@ export function parseSource(text: string): ParseResult {
     if (v !== '+x' && v !== '-x' && v !== '+y' && v !== '-y') errors.push(`${where}: direction muss +x, -x, +y oder -y sein.`);
     return v as SourceStair['direction'];
   };
+  const side = (v: unknown, where: string): StairSide => {
+    if (v !== 'left' && v !== 'right') errors.push(`${where}: left oder right erwartet.`);
+    return v as StairSide;
+  };
+  const openStair = (v: unknown, where: string): SourceOpenStair => {
+    const o = isObj(v) ? v : (errors.push(`${where}: Objekt erwartet.`), {} as Obj);
+    const out: SourceOpenStair = { tread: num(o.tread, `${where}.tread`) };
+    if (o.rods !== undefined) {
+      const r = isObj(o.rods) ? o.rods : (errors.push(`${where}.rods: Objekt erwartet.`), {} as Obj);
+      out.rods = {
+        side: side(r.side, `${where}.rods.side`), size: num(r.size, `${where}.rods.size`),
+        inset: num(r.inset, `${where}.rods.inset`), top: num(r.top, `${where}.rods.top`),
+      };
+    }
+    if (o.handrail !== undefined) {
+      const h = isObj(o.handrail) ? o.handrail : (errors.push(`${where}.handrail: Objekt erwartet.`), {} as Obj);
+      out.handrail = {
+        side: side(h.side, `${where}.handrail.side`), h: num(h.h, `${where}.handrail.h`),
+        b: num(h.b, `${where}.handrail.b`), t: num(h.t, `${where}.handrail.t`), gap: num(h.gap, `${where}.handrail.gap`),
+      };
+      if (h.from !== undefined) out.handrail.from = num(h.from, `${where}.handrail.from`);
+      if (h.to !== undefined) out.handrail.to = num(h.to, `${where}.handrail.to`);
+    }
+    return out;
+  };
   const stairs: SourceStair[] = list(raw.stairs, 'stairs').map((entry, i) => {
     const s = isObj(entry) ? entry : {};
     const where = `stairs[${i}]`;
@@ -388,6 +427,7 @@ export function parseSource(text: string): ParseResult {
       x0: num(s.x0, `${where}.x0`), y0: num(s.y0, `${where}.y0`), width: num(s.width, `${where}.width`),
       steps, rise: num(s.rise, `${where}.rise`), run: num(s.run, `${where}.run`), z0: num(s.z0, `${where}.z0`),
       direction: direction(s.direction, where), tag: tag(s.tag, where),
+      ...(s.open !== undefined ? { open: openStair(s.open, `${where}.open`) } : {}),
     };
   });
   const landings: SourceLanding[] = list(raw.landings, 'landings').map((entry, i) => {
