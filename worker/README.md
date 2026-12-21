@@ -197,6 +197,7 @@ Alle mit `Authorization: Bearer <token>`, Antworten als JSON, Fehler als `{ "err
 | `PUT /api/v1/furniture` | model | `{ "items": [ … ] }` – ohne `id` neu (`type` oder `modelId`, dazu `room` oder `floor` + `x`/`y`), mit `id` ändern sich nur die genannten Felder (MCP `save_furniture`); wirkt sofort, keine Modellversion |
 | `PATCH /api/v1/furniture/<id>` | model | ein Stück ändern |
 | `DELETE /api/v1/furniture/<id>` | model | ein Stück entfernen (MCP `delete_furniture` mit `ids`) |
+| `…/furniture…?draft=<Name oder id>` | wie oben | dieselben Wege für die Möbel einer Variante des Plans (MCP: `draft`); die erste Änderung gibt ihr eine eigene Kopie, der Plan bleibt unberührt |
 
 Sammlungen: `costs`, `tasks`, `diary`, `notes`, `contacts`, `contactLogs`.
 

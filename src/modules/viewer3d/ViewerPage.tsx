@@ -160,7 +160,9 @@ export default function ViewerPage() {
       }
     }
   }, [isPlan, planDrafts, draftsLoaded, mainPlan, toast]);
-  const furniture = useFurniture(isPlan);
+  // a variant on screen has its own furniture (the Plan's until it is first changed there)
+  const furnitureDraftId = isPlan ? (previewOf('soll')?.draft?.id ?? null) : null;
+  const furniture = useFurniture(isPlan, furnitureDraftId);
   const furnitureRef = useRef<FurnitureState>(furniture);
   furnitureRef.current = furniture;
   const furnitureLayerRef = useRef<FurnitureLayer | null>(null);
@@ -174,6 +176,12 @@ export default function ViewerPage() {
   const [catalogOpen, setCatalogOpen] = useState(false);
   const undoRef = useRef<UndoStep[]>([]);
   const [undoCount, setUndoCount] = useState(0);
+  // switching between the Plan and a variant: the steps back belong to the other furniture
+  useEffect(() => {
+    undoRef.current = [];
+    setUndoCount(0);
+    setPieceId(null);
+  }, [furnitureDraftId]);
   /** the piece under the finger, moved locally until it is let go */
   const dragRef = useRef<{ before: FurnitureItem; current: FurnitureItem; dx: number; dy: number } | null>(null);
   /** set below, once commit exists; the drag handlers live in the scene effect and call it from there */
@@ -843,8 +851,8 @@ export default function ViewerPage() {
 
   /** stores a changed piece; null `before` adds it, null `after` removes it */
   const commit = (before: FurnitureItem | null, after: FurnitureItem | null) => {
-    if (after) saveFurnitureItem(after);
-    else if (before) deleteFurnitureItem(before.id);
+    if (after) saveFurnitureItem(furniture.target, after);
+    else if (before) deleteFurnitureItem(furniture.target, before.id);
     pushUndo({ before, after });
   };
   commitRef.current = commit;
@@ -853,8 +861,8 @@ export default function ViewerPage() {
     const step = undoRef.current.pop();
     setUndoCount(undoRef.current.length);
     if (!step) return;
-    if (step.before) saveFurnitureItem(step.before);
-    else if (step.after) deleteFurnitureItem(step.after.id);
+    if (step.before) saveFurnitureItem(furniture.target, step.before);
+    else if (step.after) deleteFurnitureItem(furniture.target, step.after.id);
     setPieceId(step.before?.id ?? null);
   }
 
@@ -1295,6 +1303,7 @@ export default function ViewerPage() {
         onClose={() => setCatalogOpen(false)}
         models={furniture.models}
         items={furniture.items}
+        target={furniture.target}
         onPick={addPiece}
       />
     </div>

@@ -27,6 +27,7 @@ import { activeRelease, clearPreview, loadSource, setPreview } from './models';
 import { publishModel, syncAllModels, syncModel } from './modelSync';
 import { patchDoc, removeDoc, watchDoc } from '@/firebase/db';
 import { COL } from './types';
+import { takeOverDraftFurniture } from './furniture';
 import type { RoomDoc, SceneDoc } from '@/modules/viewer3d/houseScene';
 
 
@@ -309,8 +310,10 @@ export async function publishPrepared(item: PreparedImport, result: Extract<Impo
   await publishImport(result);
   // not awaited: offline the delete waits in the Firestore queue and would never resolve
   if (item.proposal) void discardProposal(item.proposal).catch(() => undefined);
-  // the variant now is the Plan: it starts again from the new version, nothing is behind
+  // the variant now is the Plan: it starts again from the new version, nothing is behind,
+  // and its own furniture (if it has any) becomes the Plan's
   if (item.draft) {
+    void takeOverDraftFurniture(item.draft.id).catch(() => undefined);
     void patchDoc(COL.meta, item.draft.id, {
       source: result.sourceText,
       base: result.sourceText,

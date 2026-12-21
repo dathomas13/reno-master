@@ -347,3 +347,32 @@ export function modelSizeMm(size: [number, number, number]): { w: number; d: num
 export function modelPath(id: string, extension: 'glb' | 'gltf' = 'glb'): string {
   return `moebel/${id}.${extension}`;
 }
+
+// ------------------------------------------------------------------ variants of the Plan
+
+/**
+ * The furniture of a variant of the Plan (PLAN.md 5.13): its own document once it has one
+ * (`own: true`), until then the Plan's - shown, not copied. The first change in the
+ * variant writes the whole arrangement it shows into its own document.
+ */
+export function variantFurniture(variantRaw: unknown, plan: FurnitureState): { state: FurnitureState; own: boolean } {
+  const value = variantRaw && typeof variantRaw === 'object' ? (variantRaw as Record<string, unknown>) : null;
+  if (value?.own === true) return { state: parseFurnitureDoc(value), own: true };
+  return { state: plan, own: false };
+}
+
+/** a piece or model as stored in its map entry: without its id and empty fields */
+export function storedEntry(entry: FurnitureItem | FurnitureModel): Record<string, unknown> {
+  const value: Record<string, unknown> = { ...entry };
+  delete value.id;
+  for (const key of Object.keys(value)) if (value[key] === undefined) delete value[key];
+  return value;
+}
+
+/** the map entries of a whole arrangement */
+export function stateEntries(state: FurnitureState): { field: 'items' | 'models'; key: string; value: Record<string, unknown> }[] {
+  return [
+    ...state.models.map((model) => ({ field: 'models' as const, key: model.id, value: storedEntry(model) })),
+    ...state.items.map((item) => ({ field: 'items' as const, key: item.id, value: storedEntry(item) })),
+  ];
+}

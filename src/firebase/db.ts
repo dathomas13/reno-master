@@ -80,9 +80,11 @@ export async function setMapEntries(
   collectionName: string,
   id: string,
   entries: { field: string; key: string; value: Record<string, unknown> }[],
+  /** plain top-level fields written along with the entries */
+  fields: Record<string, unknown> = {},
 ): Promise<void> {
-  const data: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor() };
-  const paths = [new FieldPath('updatedAt'), new FieldPath('updatedBy')];
+  const data: Record<string, unknown> = { ...fields, updatedAt: serverTimestamp(), updatedBy: actor() };
+  const paths = [new FieldPath('updatedAt'), new FieldPath('updatedBy'), ...Object.keys(fields).map((key) => new FieldPath(key))];
   for (const entry of entries) {
     const map = (data[entry.field] ?? {}) as Record<string, unknown>;
     map[entry.key] = entry.value;
@@ -105,6 +107,12 @@ export async function removeMapEntries(
     data[entry.field] = map;
   }
   await setDoc(doc(db, collectionName, id), data, { merge: true });
+}
+
+/** writes whole top-level fields (maps included, replaced as a whole), leaving the others alone */
+export async function replaceFields(collectionName: string, id: string, fields: Record<string, unknown>): Promise<void> {
+  const data: Record<string, unknown> = { ...fields, updatedAt: serverTimestamp(), updatedBy: actor() };
+  await setDoc(doc(db, collectionName, id), data, { mergeFields: Object.keys(data).map((key) => new FieldPath(key)) });
 }
 
 export async function removeDoc(collectionName: string, id: string): Promise<void> {

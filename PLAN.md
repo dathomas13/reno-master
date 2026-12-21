@@ -322,6 +322,16 @@ müssen davon nichts wissen. Jedes Möbel ist ein Map-Eintrag und wird als Ganze
 überschreiben. Keine neue Regel nötig, `meta` ist schon freigegeben. Was beim Lesen keinen Sinn ergibt (fehlendes
 Geschoss, Maß 0, gelöschtes Modell), lässt `parseFurnitureDoc` Stück für Stück weg.
 
+**Möbel einer Variante des Plans** (5.16) stehen in `meta/moebel-<Varianten-id>` (also `moebel-modell-variante-…`),
+gleiches Format plus `own: true` und `copiedFrom`. Solange es das Dokument nicht gibt (oder ohne `own`), zeigt die
+Variante die Möbel des Plans, live – kopiert wird nichts. **Die erste Änderung in der Variante** (App oder API)
+schreibt die ganze gezeigte Einrichtung samt Änderung in ihr eigenes Dokument (`variantFurniture`, `stateEntries`);
+ab da ist sie getrennt, eine Änderung in einer Variante erreicht den Plan nie. Modelldateien teilen sich Plan und
+Varianten, deshalb löscht „Modell löschen“ nur den Eintrag, nie die Datei. Eine Kopie einer Variante nimmt deren
+eigene Möbel mit; „In den Plan übernehmen“ macht beim Veröffentlichen die eigenen Möbel der Variante (falls sie
+welche hat) zu denen des Plans, als Ganzes. API: `draft` an `get_furniture`/`save_furniture`/`delete_furniture`
+bzw. `?draft=` an `/api/v1/furniture`.
+
 ### 5.14 `meta/api-tokens` – Zugang von außen (ein Dokument)
 ```ts
 { tokens: { [id]: { name: string            // zum Wiedererkennen, z. B. "Claude-App"
@@ -407,6 +417,9 @@ Oberfläche (bewusst versteckt): 3D-Viewer, **zweiter Tipp auf „Plan“** öff
 einer Zeile mit „zum Plan“. Verwaltet wird unter Einstellungen → 3D-Modelle → „Varianten des Plans“
 (`settings/ModelDrafts.tsx`, Konflikte in `MergeConflicts.tsx`). Ändert sich eine gezeigte Variante anderswo
 (anderes Telefon, Claude), baut der Viewer sie neu.
+
+Jede Variante hat eigene Möbel (5.13, `meta/moebel-<id>`): im 3D richtet man bei gezeigter Variante deren Möbel ein,
+nie die des Plans.
 
 Über die API (Worker): `GET /api/v1/model/drafts` (MCP `list_model_drafts`, mit `planChanged`),
 `GET …/model/drafts/<Name oder id>` (MCP `get_model` mit `draft`), `PUT …/model/drafts/<Name oder id>` (Recht

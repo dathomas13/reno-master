@@ -10,6 +10,8 @@ import {
   roomAt,
   roomCentre,
   snapPosition,
+  stateEntries,
+  variantFurniture,
   sticksOut,
   type FurnitureItem,
   type RoomLike,
@@ -154,5 +156,31 @@ describe('model files', () => {
     // glTF: y is up, z towards the viewer
     expect(modelSizeMm([0.8, 0.9, 0.7])).toEqual({ w: 800, d: 700, h: 900 });
     expect(modelSizeMm([45, 85, 50])).toEqual({ w: 450, d: 500, h: 850 });
+  });
+});
+
+describe('furniture of a variant of the Plan', () => {
+  const plan = parseFurnitureDoc({
+    items: { a: { type: 'bett', floor: 'OG', x: 7700, y: 7958, z: 0, rot: 180, w: 1860, d: 2160, h: 1000 } },
+    models: {},
+  });
+
+  it('shows the Plan until the variant has its own', () => {
+    expect(variantFurniture(null, plan)).toEqual({ state: plan, own: false });
+    expect(variantFurniture({ items: {} }, plan)).toEqual({ state: plan, own: false });
+  });
+
+  it('shows its own once it has them, even when empty', () => {
+    const own = variantFurniture({ own: true, items: {}, models: {} }, plan);
+    expect(own.own).toBe(true);
+    expect(own.state.items).toEqual([]);
+  });
+
+  it('writes a whole arrangement back as the same pieces', () => {
+    const entries = stateEntries(plan);
+    const doc: Record<string, Record<string, unknown>> = { items: {}, models: {} };
+    for (const entry of entries) doc[entry.field][entry.key] = entry.value;
+    expect(parseFurnitureDoc(doc)).toEqual(plan);
+    expect(entries[0].value).not.toHaveProperty('id');
   });
 });

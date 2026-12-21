@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useConfirm } from '@/components/Confirm';
 import * as THREE from 'three';
 import { Sheet } from '@/components/Sheet';
-import { addFurnitureModel, deleteFurnitureModel } from '@/data/furniture';
+import { addFurnitureModel, deleteFurnitureModel, type FurnitureTarget } from '@/data/furniture';
 import { fileStoreReady } from '@/platform/fileStore';
 import { CATALOG, CATALOG_GROUPS, type CatalogEntry } from './catalog';
 import { inspectModelFile, rememberModelObject, type InspectedModel } from './furnitureScene';
@@ -20,6 +20,8 @@ interface Props {
   open: boolean;
   onClose(): void;
   models: FurnitureModel[];
+  /** where a loaded or removed model goes: the Plan or the variant on screen */
+  target: FurnitureTarget;
   items: FurnitureItem[];
   /** a catalog type was chosen, or `model` with the model */
   onPick(type: string, model?: FurnitureModel): void;
@@ -40,7 +42,7 @@ interface Pending {
  * is stored, so a broken or compressed file is refused with a reason and a model in
  * centimetres comes in at the right size.
  */
-export function FurnitureCatalog({ open, onClose, models, items, onPick }: Props) {
+export function FurnitureCatalog({ open, onClose, models, target, items, onPick }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,7 +94,7 @@ export function FurnitureCatalog({ open, onClose, models, items, onPick }: Props
     setBusy(true);
     setError(null);
     try {
-      const model = await addFurnitureModel(pending.file, {
+      const model = await addFurnitureModel(target, pending.file, {
         name: pending.name.trim() || 'Eigenes Modell',
         w: pending.w,
         d: pending.d,
@@ -163,10 +165,10 @@ export function FurnitureCatalog({ open, onClose, models, items, onPick }: Props
                         onClick={() =>
                           void confirm({
                             title: `„${model.name}“ löschen?`,
-                            message: 'Das eigene Modell wird mit seiner Datei entfernt.',
+                            message: 'Das eigene Modell verschwindet aus der Auswahl.',
                             confirmLabel: 'Löschen',
                             danger: true,
-                          }).then((go) => go && deleteFurnitureModel(model))
+                          }).then((go) => go && deleteFurnitureModel(target, model))
                         }
                       >
                         Löschen

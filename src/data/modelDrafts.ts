@@ -31,6 +31,7 @@ import { COL, type BaseDoc } from './types';
 import { clearPreview, loadSource, previewOf, setPreview } from './models';
 import { prepareModelImport, type PreparedImport } from './modelExchange';
 import { syncModel } from './modelSync';
+import { copyDraftFurniture } from './furniture';
 
 export const DRAFT_KIND = 'model-draft';
 const DOC_PREFIX = 'modell-variante-';
@@ -163,6 +164,8 @@ export function createDraft(name: string, from: ModelDraft | null, main: MainPla
     baseVersion: from ? from.baseVersion : main.version,
     mergedVersion: '',
   });
+  // a copy of a variant takes its furniture along; not awaited, offline it waits in the queue
+  if (from) void copyDraftFurniture(from.id, id).catch(() => undefined);
   return { id, written };
 }
 

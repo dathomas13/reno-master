@@ -8,6 +8,11 @@ Stichpunkte von je ein bis zwei Zeilen. Keine Begründungen, keine Dateinamen, k
 Testzahlen – das gehört in den Commit. Fehlt eine Version hier, nimmt der Build die
 Commit-Nachricht, und die liest sich im Banner auch so.
 
+## 0.98.0 – Eigene Möbel je Variante
+
+- Jede Variante des Plans hat ihre eigenen Möbel: was du in einer gezeigten Variante einrichtest, bleibt dort.
+- Eine neue Variante zeigt erst die Möbel des Plans; „In den Plan übernehmen“ nimmt ihre Möbel mit.
+
 ## 0.97.1 – Treppenstangen wie gebaut
 
 - Die Stangen offener Treppen hängen von der Decke und reichen je bis zur nächsttieferen Stufe.

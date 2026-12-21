@@ -207,6 +207,9 @@ Steht:
   einem zweiten Tipp auf „Plan“, Verwaltung unter Einstellungen → 3D-Modelle. Nie veröffentlicht, keine
   Modellversion, keine Raumzuordnung. Claude liest und speichert sie über `list_model_drafts`,
   `get_model` mit `draft` und `save_model_draft`. Details in `PLAN.md` 5.16.
+  **Jede Variante hat eigene Möbel** (0.98.0, `meta/moebel-<Varianten-id>`): bis zur ersten Änderung zeigt sie die
+  des Plans, dann bekommt sie eine eigene Kopie. Möbel für einen Vorschlag **immer mit `draft`** an
+  `get_furniture`/`save_furniture`/`delete_furniture` stellen – Möbel des Plans dafür nie anfassen.
 - `public/img/nordansicht.jpg` liegt im Repo.
 - Das Bautagebuch ist vollständig in der App. Einträge entstehen dort oder über die API
   (nächster Punkt); einen Datei-Import von außen gibt es nicht mehr.

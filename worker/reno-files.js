@@ -2041,12 +2041,9 @@ function furnitureLabel(item, models) {
   return furnitureType(item.type)?.label ?? item.type;
 }
 
-async function loadFurniture(env) {
-  const [doc, model] = await Promise.all([firestoreGet(env, FURNITURE_DOC), firestoreGetMasked(env, 'meta/model-soll', ['rooms', 'version'])]);
-  const rooms = furnitureRooms(model?.rooms);
-  const models = furnitureModels(doc);
+function furnitureItems(doc, models) {
   const map = doc?.items && typeof doc.items === 'object' ? doc.items : {};
-  const items = Object.entries(map)
+  return Object.entries(map)
     .map(([id, raw]) => {
       const item = storedFurnitureItem(raw);
       if (!item || (item.type === 'model' && !models.some((m) => m.id === item.modelId))) return null;
@@ -2054,7 +2051,105 @@ async function loadFurniture(env) {
     })
     .filter(Boolean)
     .sort((a, b) => a.floor.localeCompare(b.floor) || a.id.localeCompare(b.id));
-  return { items, models, rooms, planVersion: model?.version ? String(model.version) : undefined };
+}
+
+/** das Dokument der Möbel einer Variante des Plans (wie draftFurnitureDoc in der App) */
+export function draftFurnitureDoc(draftId) {
+  return `meta/moebel-${draftId}`;
+}
+
+/** die Räume aus einer Hausdatei (Text), wie furnitureRooms sie aus dem gebauten Modell liest */
+function sourceFurnitureRooms(sourceText) {
+  try {
+    const raw = JSON.parse(String(sourceText ?? '').replace(/^\uFEFF/, ''));
+    return furnitureRooms(JSON.stringify({ rooms: Array.isArray(raw?.rooms) ? raw.rooms : [] }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Die Möbel des Plans oder, mit `draftRef`, die einer Variante: ihre eigenen, sobald sie welche
+ * hat (`own: true`), sonst die des Plans. Dann ist `seed` gesetzt: der erste Schreibvorgang
+ * kopiert die ganze Einrichtung des Plans in das Dokument der Variante (wie in der App).
+ */
+async function loadFurniture(env, draftRef) {
+  const ref = draftRef === undefined || draftRef === null ? '' : String(draftRef).trim();
+  if (!ref) {
+    const [doc, model] = await Promise.all([firestoreGet(env, FURNITURE_DOC), firestoreGetMasked(env, 'meta/model-soll', ['rooms', 'version'])]);
+    const models = furnitureModels(doc);
+    return {
+      items: furnitureItems(doc, models),
+      models,
+      rooms: furnitureRooms(model?.rooms),
+      planVersion: model?.version ? String(model.version) : undefined,
+      docPath: FURNITURE_DOC,
+      seed: null,
+      draft: null,
+    };
+  }
+  const drafts = await loadDrafts(env);
+  const draft = findDraft(drafts, ref);
+  if (!draft) {
+    const names = drafts.map((d) => d.name).join(', ');
+    throw new ApiError(404, `Keine Variante „${ref}“${names ? ` (vorhanden: ${names})` : ''}`);
+  }
+  const docPath = draftFurnitureDoc(draft.id);
+  const [planDoc, variantDoc] = await Promise.all([firestoreGet(env, FURNITURE_DOC), firestoreGet(env, docPath)]);
+  const own = variantDoc?.own === true;
+  const doc = own ? variantDoc : planDoc;
+  const models = furnitureModels(doc);
+  return {
+    items: furnitureItems(doc, models),
+    models,
+    rooms: sourceFurnitureRooms(draft.source),
+    planVersion: draft.baseVersion ? String(draft.baseVersion) : undefined,
+    docPath,
+    // die gespeicherten Einträge des Plans, wie sie sind, für die erste Kopie
+    seed: own ? null : {
+      items: planDoc?.items && typeof planDoc.items === 'object' ? planDoc.items : {},
+      models: planDoc?.models && typeof planDoc.models === 'object' ? planDoc.models : {},
+    },
+    draft: { id: draft.id, name: draft.name },
+  };
+}
+
+/**
+ * Schreibt Möbel-Einträge und entfernt andere. Eine Variante ohne eigene Möbel bekommt dabei
+ * die ganze Einrichtung des Plans als ihre eigene - der Plan selbst bleibt unberührt.
+ */
+async function writeFurniture(env, auth, loaded, saved, removedIds) {
+  const meta = { updatedBy: auth.owner, updatedVia: `api:${auth.id}` };
+  if (loaded.seed) {
+    const items = { ...loaded.seed.items };
+    for (const id of removedIds) delete items[id];
+    for (const { id, value } of saved) items[id] = value;
+    await firestoreCommit(env, [
+      {
+        update: {
+          name: docName(env, loaded.docPath),
+          fields: encodeFields({ items, models: loaded.seed.models, own: true, copiedFrom: FURNITURE_DOC.replace(/^meta\//, ''), ...meta }),
+        },
+        updateMask: { fieldPaths: ['items', 'models', 'own', 'copiedFrom', 'updatedBy', 'updatedVia'] },
+        updateTransforms: [SERVER_TIME('updatedAt')],
+      },
+    ]);
+    return;
+  }
+  await firestoreCommit(env, [
+    {
+      update: {
+        name: docName(env, loaded.docPath),
+        fields: encodeFields({ items: Object.fromEntries(saved.map(({ id, value }) => [id, value])), ...meta }),
+      },
+      // ein Feldpfad in der Maske ohne Wert im Dokument löscht das Feld
+      updateMask: {
+        fieldPaths: [...saved.map(({ id }) => mapFieldPath('items', id)), ...removedIds.map((id) => mapFieldPath('items', id)), 'updatedBy', 'updatedVia'],
+      },
+      updateTransforms: [SERVER_TIME('updatedAt')],
+      ...(removedIds.length ? { currentDocument: { exists: true } } : {}),
+    },
+  ]);
 }
 
 function furnitureLink(env) {
@@ -2069,7 +2164,7 @@ function publicFurnitureItem(item, rooms, models) {
 /** die Möbel des Plans, auf Wunsch nur eines Geschosses oder Raums, mit Katalog */
 async function getFurniture(env, auth, params = {}) {
   requireScope(auth, 'read');
-  const { items, models, rooms, planVersion } = await loadFurniture(env);
+  const { items, models, rooms, planVersion, draft, seed } = await loadFurniture(env, params.draft);
   const floor = params.floor ? String(params.floor).trim().toUpperCase() : '';
   const room = params.room ? findRoom(rooms, params.room) : null;
   const shown = items
@@ -2077,6 +2172,7 @@ async function getFurniture(env, auth, params = {}) {
     .filter((item) => (!floor || item.floor === floor) && (!room || item.roomId === room.id));
   return withoutUndefined({
     planVersion,
+    draft: draft ? { ...draft, ownFurniture: !seed } : undefined,
     coordinates:
       'mm wie die Hausdatei: x nach Osten, y nach Norden; x/y = Mitte der Grundfläche, z = Unterkante über dem Geschossboden, ' +
       'rot = Grad gegen den Uhrzeigersinn von oben, 0 = Front nach Süden (Rückseite an einer Nordwand); w Breite, d Tiefe, h Höhe',
@@ -2095,7 +2191,8 @@ async function saveFurniture(env, auth, input) {
   const list = Array.isArray(body.items) ? body.items : body.type || body.id || body.modelId ? [body] : null;
   if (!list || list.length === 0) throw new ApiError(400, 'items: Liste der Stücke');
   if (list.length > MAX_FURNITURE_ITEMS) throw new ApiError(400, `items: höchstens ${MAX_FURNITURE_ITEMS} auf einmal`);
-  const { items, models, rooms } = await loadFurniture(env);
+  const loaded = await loadFurniture(env, body.draft);
+  const { items, models, rooms } = loaded;
   const byId = new Map(items.map((item) => [item.id, item]));
   const saved = [];
   for (const [index, entry] of list.entries()) {
@@ -2115,22 +2212,10 @@ async function saveFurniture(env, auth, input) {
       throw error;
     }
   }
-  await firestoreCommit(env, [
-    {
-      update: {
-        name: docName(env, FURNITURE_DOC),
-        fields: encodeFields({
-          items: Object.fromEntries(saved.map(({ id, value }) => [id, value])),
-          updatedBy: auth.owner,
-          updatedVia: `api:${auth.id}`,
-        }),
-      },
-      updateMask: { fieldPaths: [...saved.map(({ id }) => mapFieldPath('items', id)), 'updatedBy', 'updatedVia'] },
-      updateTransforms: [SERVER_TIME('updatedAt')],
-    },
-  ]);
+  await writeFurniture(env, auth, loaded, saved, []);
   return {
     ok: true,
+    draft: loaded.draft ?? undefined,
     saved: saved.map(({ id, value, created }) => ({ ...publicFurnitureItem({ id, ...value }, rooms, models), created })),
     link: furnitureLink(env),
   };
@@ -2141,20 +2226,18 @@ async function deleteFurniture(env, auth, input) {
   const body = asObject(input);
   const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).filter((v) => v !== undefined && v !== null && v !== '').map(furnitureId);
   if (!ids.length) throw new ApiError(400, 'ids: Liste der ids');
-  const { items, models, rooms } = await loadFurniture(env);
+  const loaded = await loadFurniture(env, body.draft);
+  const { items, models, rooms } = loaded;
   const byId = new Map(items.map((item) => [item.id, item]));
   const missing = ids.filter((id) => !byId.has(id));
   if (missing.length) throw new ApiError(404, `kein Möbelstück mit id ${missing.join(', ')}`);
-  await firestoreCommit(env, [
-    {
-      update: { name: docName(env, FURNITURE_DOC), fields: encodeFields({ updatedBy: auth.owner, updatedVia: `api:${auth.id}` }) },
-      // ein Feldpfad in der Maske ohne Wert im Dokument löscht das Feld
-      updateMask: { fieldPaths: [...ids.map((id) => mapFieldPath('items', id)), 'updatedBy', 'updatedVia'] },
-      updateTransforms: [SERVER_TIME('updatedAt')],
-      currentDocument: { exists: true },
-    },
-  ]);
-  return { ok: true, deleted: ids.map((id) => publicFurnitureItem(byId.get(id), rooms, models)), link: furnitureLink(env) };
+  await writeFurniture(env, auth, loaded, [], ids);
+  return withoutUndefined({
+    ok: true,
+    draft: loaded.draft ?? undefined,
+    deleted: ids.map((id) => publicFurnitureItem(byId.get(id), rooms, models)),
+    link: furnitureLink(env),
+  });
 }
 
 // ------------------------------------------------ REST: /api/v1/…
@@ -2218,9 +2301,11 @@ async function handleApi(request, url, env, ctx) {
     }
     if (collection === 'furniture') {
       if (parts.length === 1 && method === 'GET') return json(200, await getFurniture(env, auth, params));
-      if (parts.length === 1 && (method === 'PUT' || method === 'POST')) return json(200, await saveFurniture(env, auth, await readBody(request)));
-      if (parts.length === 2 && method === 'PATCH') return json(200, await saveFurniture(env, auth, { ...(await readBody(request)), id }));
-      if (parts.length === 2 && method === 'DELETE') return json(200, await deleteFurniture(env, auth, { id }));
+      // ?draft=<Name oder id> meint die Möbel einer Variante des Plans
+      const draft = params.draft || undefined;
+      if (parts.length === 1 && (method === 'PUT' || method === 'POST')) return json(200, await saveFurniture(env, auth, { draft, ...(await readBody(request)) }));
+      if (parts.length === 2 && method === 'PATCH') return json(200, await saveFurniture(env, auth, { draft, ...(await readBody(request)), id }));
+      if (parts.length === 2 && method === 'DELETE') return json(200, await deleteFurniture(env, auth, { id, draft }));
     }
     if (collection === 'costs' && id === 'summary' && parts.length === 2 && method === 'GET') {
       return json(200, await summarizeCosts(env, auth, params));
@@ -2267,7 +2352,7 @@ const MCP_INSTRUCTIONS = [
   'Das 3D-Modell: get_model gibt die Hausdatei (Format reno-haus/1) einer Variante; geändert wird sie ganz zurückgegeben mit propose_model.',
   'Ein Vorschlag ist noch nicht veröffentlicht: die App baut, prüft und zeigt ihn, veröffentlicht wird dort per Knopf. Das dem Benutzer so sagen.',
   'Varianten des Plans (z. B. „Vorschlag Papa“) sind Alternativen zum Vergleichen: list_model_drafts zeigt sie, get_model mit draft gibt ihre Hausdatei, save_model_draft speichert eine geänderte ganz zurück oder legt eine neue an (Abzweig vom Plan).',
-  'Möbel gehören zum Plan, aber nicht zur Hausdatei: get_furniture zeigt sie mit Raum, Katalogtypen und Raumrechtecken, save_furniture stellt neue auf oder ändert bestehende (nur genannte Felder), delete_furniture entfernt sie. Das wirkt sofort in der App, ohne Modellversion.',
+  'Möbel gehören zum Plan, aber nicht zur Hausdatei: get_furniture zeigt sie mit Raum, Katalogtypen und Raumrechtecken, save_furniture stellt neue auf oder ändert bestehende (nur genannte Felder), delete_furniture entfernt sie. Das wirkt sofort in der App, ohne Modellversion. Jede Variante des Plans hat eigene Möbel: mit draft (Name oder id) lesen und ändern diese drei Werkzeuge die der Variante, der Plan bleibt unberührt. Geht es um eine Variante, immer draft angeben.',
   'Eine Variante zu speichern veröffentlicht nichts. Umschalten, Änderungen des Plans übernehmen und eine Variante in den Plan übernehmen geht in der App (3D: zweiter Tipp auf „Plan“; Einstellungen → 3D-Modelle → Varianten des Plans).',
 ].join(' ');
 
@@ -2583,13 +2668,14 @@ const MCP_TOOLS = [
     name: 'get_furniture',
     scope: 'read',
     description:
-      'Gibt die Möbel des Plans (3D-Modell soll): je Stück id, Bezeichnung, Typ, Geschoss, Lage x/y/z, Drehung rot, Maße w/d/h und den Raum, in dem es steht. ' +
+      'Gibt die Möbel des Plans (3D-Modell soll) oder mit draft die einer Variante des Plans: je Stück id, Bezeichnung, Typ, Geschoss, Lage x/y/z, Drehung rot, Maße w/d/h und den Raum, in dem es steht. ' +
       'Dazu die Katalogtypen mit Standardmaßen und die Räume der Planung mit ihren Rechtecken (mm), zum Aufstellen.',
     inputSchema: {
       type: 'object',
       properties: {
         floor: { type: 'string', enum: FURNITURE_FLOORS, description: 'nur dieses Geschoss' },
         room: ref('nur dieser Raum der Planung (Name oder id)'),
+        draft: ref('nur für eine Variante des Plans (Name oder id, list_model_drafts): deren Möbel statt der des Plans'),
       },
     },
     run: (env, auth, input) => getFurniture(env, auth, input),
@@ -2601,7 +2687,9 @@ const MCP_TOOLS = [
       'Stellt Möbel im Plan auf oder ändert sie. Ohne id entsteht ein neues Stück: type aus dem Katalog (get_furniture → types) oder modelId, dazu room ' +
       '(stellt es in die Raummitte) oder floor mit x/y. Maße und Montagehöhe kommen sonst aus dem Katalog. Mit id ändern sich nur die genannten Felder. ' +
       'Koordinaten in mm wie die Hausdatei (x Osten, y Norden, Mitte der Grundfläche); rot in Grad gegen den Uhrzeigersinn, 0 = Front nach Süden, ' +
-      '90 = Front nach Osten, 180 = nach Norden, 270 = nach Westen. Sichtbar in der App sofort (3D → Plan), keine Modellversion.',
+      '90 = Front nach Osten, 180 = nach Norden, 270 = nach Westen. Sichtbar in der App sofort (3D → Plan), keine Modellversion. ' +
+      'Mit draft ändern sich nur die Möbel dieser Variante: sie zeigt die des Plans, bis sie zum ersten Mal geändert wird, dann bekommt sie eine eigene Kopie. ' +
+      'Möbel für einen Vorschlag immer mit draft stellen, nie im Plan.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2627,6 +2715,7 @@ const MCP_TOOLS = [
             },
           },
         },
+        draft: ref('nur für eine Variante des Plans (Name oder id, list_model_drafts): ändert nur deren Möbel, nie die des Plans'),
       },
       required: ['items'],
     },
@@ -2635,8 +2724,15 @@ const MCP_TOOLS = [
   {
     name: 'delete_furniture',
     scope: 'model',
-    description: 'Entfernt Möbel aus dem Plan (ids aus get_furniture).',
-    inputSchema: { type: 'object', properties: { ids: refs('ids der Stücke') }, required: ['ids'] },
+    description: 'Entfernt Möbel aus dem Plan oder mit draft aus einer Variante des Plans (ids aus get_furniture mit demselben draft).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ids: refs('ids der Stücke'),
+        draft: ref('nur für eine Variante des Plans (Name oder id, list_model_drafts): entfernt nur dort, nie aus dem Plan'),
+      },
+      required: ['ids'],
+    },
     run: (env, auth, input) => deleteFurniture(env, auth, input),
   },
 ];

@@ -499,6 +499,26 @@ check('Möbel eines Geschosses', onlyOg.body.items.length === 2 && onlyOg.body.i
 const removed = await rpc(fullToken, { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'delete_furniture', arguments: { ids: [bedId] } } });
 check('MCP delete_furniture', !removed.body.result.isError && !(bedId in decodeFields(docs.get('meta/moebel-soll').fields).items) && '7abc' in decodeFields(docs.get('meta/moebel-soll').fields).items);
 check('Löschen ohne Modellrecht: 403', (await call('DELETE', '/api/v1/furniture/7abc', readOnly)).status === 403);
+
+// Möbel einer Variante: zeigt die des Plans, bis sie geändert wird; der Plan bleibt dabei unberührt
+const papaId = (await call('GET', '/api/v1/model/drafts', readOnly)).body.drafts.find((d) => d.name === 'Vorschlag Papa').id;
+const variantDoc = `meta/moebel-${papaId}`;
+const inherited = await call('GET', `/api/v1/furniture?draft=${encodeURIComponent('vorschlag papa')}`, readOnly);
+check('Variante ohne eigene Möbel zeigt die des Plans', inherited.status === 200 && inherited.body.draft?.id === papaId
+  && inherited.body.draft.ownFurniture === false && !docs.has(variantDoc)
+  && inherited.body.items.map((i) => i.id).sort().join() === Object.keys(decodeFields(docs.get('meta/moebel-soll').fields).items).filter((id) => id !== 'kaputt').sort().join());
+const planBefore = JSON.stringify(decodeFields(docs.get('meta/moebel-soll').fields).items);
+const turned = await rpc(fullToken, { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'save_furniture', arguments: { draft: 'Vorschlag Papa', items: [{ id: '7abc', rot: 90 }, { type: 'kommode', floor: 'EG', x: 9000, y: 6000 }] } } });
+const own = decodeFields(docs.get(variantDoc).fields);
+check('erste Änderung in der Variante: eigene Kopie, Plan unverändert', !turned.body.result.isError && own.own === true
+  && own.items['7abc'].rot === 90 && own.items['7abc'].x === 9000 && Object.keys(own.items).length === Object.keys(JSON.parse(planBefore)).length + 1
+  && JSON.stringify(decodeFields(docs.get('meta/moebel-soll').fields).items) === planBefore);
+const gone = await call('DELETE', `/api/v1/furniture/7abc?draft=${encodeURIComponent(papaId)}`, fullToken);
+check('Löschen in der Variante nur dort', gone.status === 200 && !('7abc' in decodeFields(docs.get(variantDoc).fields).items)
+  && '7abc' in decodeFields(docs.get('meta/moebel-soll').fields).items);
+const ownNow = await call('GET', `/api/v1/furniture?draft=${encodeURIComponent(papaId)}`, readOnly);
+check('Variante mit eigenen Möbeln', ownNow.body.draft.ownFurniture === true && ownNow.body.items.some((i) => i.type === 'kommode') && !ownNow.body.items.some((i) => i.id === '7abc'));
+check('unbekannte Variante: 404', (await call('GET', '/api/v1/furniture?draft=gibtsnicht', readOnly)).status === 404);
 }
 
 // reine Helfer
