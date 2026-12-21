@@ -43,6 +43,11 @@ export interface PreviewModel {
   rooms: RoomDoc;
   /** the house file it was built from, so the 2D plans can show the preview as well */
   source?: HouseSource;
+  /**
+   * set when this is a variant of the Plan (modelDrafts.ts), not an import: the viewer
+   * names it, and the room mapping of the app stays the one of the published Plan
+   */
+  draft?: { id: string; name: string; updatedAt: string };
 }
 
 const previews = new Map<Variant, PreviewModel>();
@@ -193,7 +198,9 @@ export async function loadPlanSvg(plan: Pick<ModelPlan, 'variant' | 'floor'>): P
  */
 export async function loadRoomMap(): Promise<RoomMapDoc> {
   const empty: RoomMapDoc = { from: 'ist', to: 'soll', map: {} };
-  let source: HouseSource | null = previews.get('soll')?.source ?? null;
+  // a variant is only looked at; entries keep the rooms of the published Plan
+  const preview = previews.get('soll');
+  let source: HouseSource | null = preview && !preview.draft ? preview.source ?? null : null;
   if (!source) {
     const stored = await loadSource('soll');
     const parsed = stored ? parseSource(stored.text) : null;

@@ -127,7 +127,8 @@ Claude ──Token──▶ Worker /api/v1, /mcp ──Dienstkonto──▶ Fire
 - Das Hausmodell lässt sich lesen (Recht „Lesen“) und als **Vorschlag** hochladen (Recht
   „Hausmodell vorschlagen“). Veröffentlichen kann die API nicht: der Vorschlag wartet unter
   Einstellungen → 3D-Modelle, wo die App ihn baut, prüft, in 3D zeigt und auf Knopfdruck
-  als neue Version veröffentlicht.
+  als neue Version veröffentlicht. **Varianten des Plans** („Vorschlag Papa“) speichert die API
+  dagegen direkt – sie sind nie veröffentlicht; Zusammenführen geht nur in der App (`PLAN.md` 5.16).
 
 Das ist dasselbe Muster wie die „personal access tokens“ bei GitHub: für einen einzelnen
 Menschen mit eigenem Werkzeug einfacher und genauso sicher wie OAuth, solange das Token wie
@@ -161,7 +162,8 @@ Besitzer und Rechte.
 Der MCP-Server (Streamable HTTP, zustandslos) bietet `get_catalog`, `create_cost`,
 `create_task`, `create_diary_entry`, `create_note`, `create_contact`, `create_contact_log`,
 `update_entry`, `complete_task`, `list_entries`, `search`, `summarize_costs`,
-`delete_entry`, `get_model`, `propose_model` und `withdraw_model_proposal` – nur die, die das
+`delete_entry`, `get_model`, `propose_model`, `withdraw_model_proposal`, `list_model_drafts`,
+`save_model_draft`, `get_furniture`, `save_furniture` und `delete_furniture` – nur die, die das
 Token darf. `get_model` antwortet mit zwei Textblöcken: Angaben (Version, Notiz, offener
 Vorschlag) und die Hausdatei selbst, wörtlich.
 
@@ -188,6 +190,13 @@ Alle mit `Authorization: Bearer <token>`, Antworten als JSON, Fehler als `{ "err
 | `GET /api/v1/model/<variante>` | read | Hausdatei (`sourceText`, wörtlich) mit `version`, `note`, offenem `proposal`; Varianten `ist`, `soll`, `aktuell` |
 | `PUT /api/v1/model/<variante>/proposal` | model | `{ "source": <Hausdatei als Objekt oder Text>, "note": "…" }` – legt einen Vorschlag ab (bis 900 KB), ersetzt einen älteren; veröffentlicht nicht |
 | `DELETE /api/v1/model/<variante>/proposal` | model | Vorschlag zurückziehen |
+| `GET /api/v1/model/drafts` | read | Varianten des Plans mit `baseVersion` und `planChanged` (MCP `list_model_drafts`) |
+| `GET /api/v1/model/drafts/<Name oder id>` | read | Hausdatei einer Variante (MCP `get_model` mit `draft`) |
+| `PUT /api/v1/model/drafts/<Name oder id>` | model | `{ "source": …, "note": "…" }` – ersetzt die Datei einer Variante oder legt sie als Abzweig vom Plan neu an (MCP `save_model_draft`); veröffentlicht nicht |
+| `GET /api/v1/furniture?floor=OG&room=…` | read | Möbel des Plans mit Raum, dazu Katalogtypen mit Standardmaßen und die Räume mit Rechtecken (MCP `get_furniture`) |
+| `PUT /api/v1/furniture` | model | `{ "items": [ … ] }` – ohne `id` neu (`type` oder `modelId`, dazu `room` oder `floor` + `x`/`y`), mit `id` ändern sich nur die genannten Felder (MCP `save_furniture`); wirkt sofort, keine Modellversion |
+| `PATCH /api/v1/furniture/<id>` | model | ein Stück ändern |
+| `DELETE /api/v1/furniture/<id>` | model | ein Stück entfernen (MCP `delete_furniture` mit `ids`) |
 
 Sammlungen: `costs`, `tasks`, `diary`, `notes`, `contacts`, `contactLogs`.
 

@@ -166,7 +166,7 @@ Steht:
   `testdata/plans/ist-EG-schiebetuer.svg`. Zweiteilig (0.69.0) mit `split` statt `open`
   (Treffpunkt der Blätter); `leaf: false` macht aus einer Tür einen Durchbruch ohne Blatt
   (Referenz: `noLeaf` in derselben Datei).
-- **Fensterrahmen, Glastüren, offene Dachräume** (0.94.0): jedes Fenster (auch Gaubenfenster)
+- **Fensterrahmen, Glastüren, offene Dachräume** (0.96.0): jedes Fenster (auch Gaubenfenster)
   bekommt einen weißen Rahmen als eigene Art `frame` (Viewer, `validateScene`, `check_scene.py`
   kennen sie). Türen mit `glass: true` sind Glastüren, `wings` teilt Fenster und Glastüren in
   Flügel. `roofFrame.cladding` hängt Gipskarton unter die Sparren (auch in Schleppgauben),
@@ -198,6 +198,12 @@ Steht:
 - **Grundrisse als PDF** (0.92.0): Plan öffnen → „PDF“, maßstäblich auf A4–A1 (`modules/plans/planPdf.ts`,
   eigener Vektor-Schreiber ohne Bibliothek). Neue Klassen in `plansSvg.ts` dort in `SHAPE_STYLES`/`TEXT_STYLES`
   nachtragen, sonst fehlen sie im PDF – der Test meldet es. Details in `PLAN.md` 8.4.
+- **Varianten des Plans** (0.94.0): Alternativen zum Soll-Modell wie „Vorschlag Papa“, je ein Dokument
+  `meta/modell-variante-<id>` mit eigener Hausdatei und dem Plan, von dem sie ausging. Drei-Wege-Abgleich in
+  beide Richtungen (`src/modules/modelBuild/merge.ts`, Konflikte entscheidet der Mensch), Umschalten im 3D mit
+  einem zweiten Tipp auf „Plan“, Verwaltung unter Einstellungen → 3D-Modelle. Nie veröffentlicht, keine
+  Modellversion, keine Raumzuordnung. Claude liest und speichert sie über `list_model_drafts`,
+  `get_model` mit `draft` und `save_model_draft`. Details in `PLAN.md` 5.16.
 - `public/img/nordansicht.jpg` liegt im Repo.
 - Das Bautagebuch ist vollständig in der App. Einträge entstehen dort oder über die API
   (nächster Punkt); einen Datei-Import von außen gibt es nicht mehr.
@@ -228,6 +234,11 @@ Steht:
   mit demselben Builder, derselben Prüfung und Versionsvergabe wie beim Import (`PLAN.md` 5.14).
   Eine Modelländerung aus dem Chat geht damit ohne Export-ZIP: holen, ändern, mit den
   Python-Werkzeugen prüfen (`RENO_HAUS_DIR`), vorschlagen.
+- **Möbel über die API** (0.95.0): `get_furniture` / `save_furniture` / `delete_furniture` (MCP) bzw.
+  `reno.py furniture get|save|delete` lesen und stellen die Möbel des Plans (`meta/moebel-soll`), mit Raum,
+  Katalogtypen und Raumrechtecken. Schreiben braucht das Token-Recht `model`, wirkt aber sofort – Möbel sind keine
+  Modellversion. Ein neuer Typ in `src/modules/furniture/catalog.ts` gehört auch in `FURNITURE_TYPES` im Worker
+  (der Test meldet es).
 
 - **Dokumentespeicher** (0.90.0): eigener Bereich `/dokumente` für Angebote, Berechnungen, Verträge,
   Datenblätter – PDF oder Bild, eine Datei je Dokument, Sammlung `documents` (`PLAN.md` 5.15, 8.11), Arten als

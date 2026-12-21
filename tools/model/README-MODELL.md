@@ -121,6 +121,15 @@ Das veröffentlicht nichts: der Vorschlag steht in `meta/model-vorschlag-<varian
 erscheint unter Einstellungen → 3D-Modelle, wo er wie ein Import geprüft, angesehen und per
 Knopf veröffentlicht wird (`PLAN.md` 5.14, `worker/README.md`).
 
+**Varianten des Plans.** Für Alternativen zum Plan („Vorschlag Papa“, „Vorschlag Thomas“)
+gibt es Varianten: je eine eigene Soll-Hausdatei, die nicht veröffentlicht wird. Claude liest
+sie mit `get_model` (`draft`) und speichert sie mit `save_model_draft`
+(`reno.py model get soll --draft "…" -o …`, `reno.py model save-draft "…" datei.json`).
+Umschalten, Änderungen des Plans in eine Variante holen und eine Variante in den Plan
+übernehmen geht in der App, mit Drei-Wege-Abgleich (`PLAN.md` 5.16). Eine Variante bleibt
+immer eine vollständige Hausdatei mit denselben Raum-ids wie der Plan; neue Räume brauchen
+wie sonst einen Eintrag in `roomMap`.
+
 Der Umzug in die Datenbank ist abgeschlossen (Ist v0.27, Soll 0.0); die Einmal-Knöpfe
 dafür sind wieder ausgebaut.
 

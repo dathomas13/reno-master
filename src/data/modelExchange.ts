@@ -25,7 +25,7 @@ import {
 import { compareVersions, VARIANT_LABEL, VARIANTS, type Variant } from './modelRelease';
 import { activeRelease, clearPreview, loadSource, setPreview } from './models';
 import { publishModel, syncAllModels, syncModel } from './modelSync';
-import { removeDoc, watchDoc } from '@/firebase/db';
+import { patchDoc, removeDoc, watchDoc } from '@/firebase/db';
 import { COL } from './types';
 import type { RoomDoc, SceneDoc } from '@/modules/viewer3d/houseScene';
 
@@ -110,6 +110,8 @@ export interface PreparedImport {
   unchanged: boolean;
   /** set when the file came in as a proposal over the API; publishing clears it */
   proposal?: Variant;
+  /** set when this is a variant of the Plan merged into it; publishing marks the variant */
+  draft?: { id: string; name: string };
 }
 
 /**
@@ -218,6 +220,19 @@ export function setPendingImports(next: PreparedImport[]): void {
   pending = next;
 }
 
+/** fired on window when an import was queued from elsewhere (a variant going into the Plan) */
+export const IMPORTS_EVENT = 'reno:imports';
+
+/** queues a prepared import from outside the import section; it shows up there at once */
+export function addPendingImport(item: PreparedImport): void {
+  pending = [...pending.filter((entry) => !(item.draft && entry.draft?.id === item.draft.id)), item];
+  try {
+    window.dispatchEvent(new CustomEvent(IMPORTS_EVENT));
+  } catch {
+    // no window (tests)
+  }
+}
+
 function fileVersion(text: string): string | null {
   try {
     const version = (JSON.parse(text.replace(/^\uFEFF/, '')) as { version?: unknown }).version;
@@ -294,4 +309,13 @@ export async function publishPrepared(item: PreparedImport, result: Extract<Impo
   await publishImport(result);
   // not awaited: offline the delete waits in the Firestore queue and would never resolve
   if (item.proposal) void discardProposal(item.proposal).catch(() => undefined);
+  // the variant now is the Plan: it starts again from the new version, nothing is behind
+  if (item.draft) {
+    void patchDoc(COL.meta, item.draft.id, {
+      source: result.sourceText,
+      base: result.sourceText,
+      baseVersion: result.version,
+      mergedVersion: result.version,
+    }).catch(() => undefined);
+  }
 }

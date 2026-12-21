@@ -301,9 +301,9 @@ const init = await rpc(fullToken, { jsonrpc: '2.0', id: 1, method: 'initialize',
 check('MCP initialize', init.body.result.protocolVersion === '2025-06-18' && init.body.result.capabilities.tools);
 check('MCP Benachrichtigung: 202 ohne Antwort', (await rpc(fullToken, { jsonrpc: '2.0', method: 'notifications/initialized' })).status === 202);
 const tools = await rpc(fullToken, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
-check('MCP: alle Werkzeuge für das volle Token', tools.body.result.tools.length === 16);
+check('MCP: alle Werkzeuge für das volle Token', tools.body.result.tools.length === 21);
 const readTools = await rpc(readOnly, { jsonrpc: '2.0', id: 3, method: 'tools/list' });
-check('MCP: Lese-Token sieht nur Katalog und Lesen', readTools.body.result.tools.map((t) => t.name).join() === 'get_catalog,list_entries,search,summarize_costs,get_model');
+check('MCP: Lese-Token sieht nur Katalog und Lesen', readTools.body.result.tools.map((t) => t.name).join() === 'get_catalog,list_entries,search,summarize_costs,get_model,list_model_drafts,get_furniture');
 const viaPath = await rpc('', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'create_cost', arguments: { amountGross: 12.4, vendor: 'Hornbach', description: 'Schrauben', category: 'werkzeug' } } }, `/mcp/${fullToken}`);
 const created = JSON.parse(viaPath.body.result.content[0].text);
 check('MCP mit Token im Pfad: Kosten angelegt', !viaPath.body.result.isError && decodeFields(docs.get(`costs/${created.id}`).fields).amountGross === 12.4);
@@ -429,6 +429,76 @@ check('MCP propose_model', !mcpPropose.body.result.isError && decodeFields(docs.
 const withdrawn = await call('DELETE', '/api/v1/model/ist/proposal', fullToken);
 check('Vorschlag zurückziehen', withdrawn.body.deleted === true && !docs.has('meta/model-vorschlag-ist'));
 check('Zurückziehen ohne Vorschlag ist kein Fehler', (await call('DELETE', '/api/v1/model/ist/proposal', fullToken)).body.deleted === false);
+
+// Varianten des Plans: lesen, anlegen, ändern – nie veröffentlichen
+put('meta/model-soll', { variant: 'soll', version: '0.0.24', note: 'Plan', generatedAt: '2026-09-30', scene: '{"prims":[]}', rooms: null, source: soll });
+const sollHouse = JSON.parse(soll);
+const papa = { ...sollHouse, walls: sollHouse.walls.map((w, i) => (i === 0 ? { ...w, name: `${w.name} Papa` } : w)) };
+check('Varianten: anfangs keine', (await call('GET', '/api/v1/model/drafts', readOnly)).body.drafts.length === 0);
+const made = await call('PUT', `/api/v1/model/drafts/${encodeURIComponent('Vorschlag Papa')}`, fullToken, { source: papa, note: 'Tür links' });
+check('Variante anlegen', made.status === 200 && made.body.created === true && made.body.baseVersion === '0.0.24' && made.body.id.startsWith('modell-variante-'));
+const madeDoc = decodeFields(docs.get(`meta/${made.body.id}`).fields);
+check('Variante steht mit Ausgangsstand und Herkunft', madeDoc.kind === 'model-draft' && madeDoc.base === soll && madeDoc.name === 'Vorschlag Papa'
+  && JSON.parse(madeDoc.source).walls[0].name.endsWith('Papa') && madeDoc.createdVia === 'api:t1' && madeDoc.note === 'Tür links');
+check('Variante fasst den Plan nicht an', decodeFields(docs.get('meta/model-soll').fields).source === soll);
+const listed = await call('GET', '/api/v1/model/drafts', readOnly);
+check('Varianten auflisten', listed.body.plan === '0.0.24' && listed.body.drafts.length === 1 && listed.body.drafts[0].planChanged === false);
+const draftRead = await rpc(readOnly, { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'get_model', arguments: { variant: 'soll', draft: 'vorschlag papa' } } });
+check('MCP get_model mit draft: Name ohne Groß/klein', !draftRead.body.result.isError && JSON.parse(draftRead.body.result.content[1].text).walls[0].name.endsWith('Papa')
+  && JSON.parse(draftRead.body.result.content[0].text).draft.name === 'Vorschlag Papa');
+const papa2 = { ...papa, walls: papa.walls.map((w, i) => (i === 1 ? { ...w, name: `${w.name} 2` } : w)) };
+const saved = await rpc(fullToken, { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'save_model_draft', arguments: { draft: 'Vorschlag Papa', source: papa2 } } });
+const savedDoc = decodeFields(docs.get(`meta/${made.body.id}`).fields);
+check('MCP save_model_draft ersetzt die Datei, behält Ausgangsstand und Beschreibung', !saved.body.result.isError
+  && JSON.parse(saved.body.result.content[0].text).created === false && JSON.parse(savedDoc.source).walls[1].name.endsWith(' 2')
+  && savedDoc.base === soll && savedDoc.note === 'Tür links');
+put('meta/model-soll', { variant: 'soll', version: '0.0.25', note: 'Plan', generatedAt: '2026-10-01', scene: '{"prims":[]}', rooms: null,
+  source: JSON.stringify({ ...sollHouse, version: '0.0.25', params: { ...sollHouse.params, roofPitch: 38 } }) });
+check('Liste merkt, dass sich der Plan geändert hat', (await call('GET', '/api/v1/model/drafts', readOnly)).body.drafts[0].planChanged === true);
+put('meta/model-soll', { variant: 'soll', version: '0.0.26', note: 'nur neue Nummer', generatedAt: '2026-10-02', scene: '{"prims":[]}', rooms: null,
+  source: JSON.stringify({ ...sollHouse, version: '0.0.26', note: 'anders' }) });
+check('eine neue Nummer allein ist keine Änderung', (await call('GET', '/api/v1/model/drafts', readOnly)).body.drafts[0].planChanged === false);
+check('Variante speichern ohne Modellrecht: 403', (await call('PUT', '/api/v1/model/drafts/x', readOnly, { source: papa })).status === 403);
+check('Variante aus einer Bestandsdatei: 400', (await call('PUT', '/api/v1/model/drafts/x', fullToken, { source: house })).status === 400);
+check('unbekannte Variante: 404', (await call('GET', '/api/v1/model/drafts/gibtsnicht', readOnly)).status === 404);
+const draftTools = (await rpc(readOnly, { jsonrpc: '2.0', id: 14, method: 'tools/list' })).body.result.tools.map((t) => t.name);
+check('MCP: Varianten lesen ja, speichern nur mit Modellrecht', draftTools.includes('list_model_drafts') && !draftTools.includes('save_model_draft'));
+}
+
+// Möbel des Plans: lesen, aufstellen, ändern, löschen – ohne Modellversion
+{
+put('meta/model-soll', { variant: 'soll', version: '0.12', rooms: JSON.stringify({ rooms: [
+  { id: 'og-schlafzimmer', name: 'Schlafzimmer', floor: 'OG', rects: [[6145, 6955, 9949, 11415]] },
+  { id: 'og-ankleide', name: 'Ankleide', floor: 'OG', rects: [[10069, 6955, 12595, 11415]] },
+  { id: 'eg-kueche', name: 'Küche', floor: 'EG', rects: [[8505, 400, 12595, 6925]] },
+] }) });
+put('meta/moebel-soll', { items: {
+  '7abc': { type: 'sofa', floor: 'EG', x: 10000, y: 3000, z: 0, rot: 0, w: 2200, d: 950, h: 830 },
+  kaputt: { type: 'sofa', floor: 'EG', x: 1, y: 1, w: 0, d: 950, h: 830 },
+}, models: {} });
+const none = await call('GET', '/api/v1/furniture', readOnly);
+check('Möbel lesen: kaputte Stücke fallen weg, Raum steht dabei', none.status === 200 && none.body.items.length === 1
+  && none.body.items[0].room === 'Küche' && none.body.items[0].label === 'Sofa' && none.body.types.length === 37);
+const bed = await call('PUT', '/api/v1/furniture', fullToken, { items: [{ type: 'Doppelbett', room: 'schlafzimmer', rot: 180 }, { type: 'spiegel', floor: 'OG', x: 11000, y: 8000 }] });
+const stored = decodeFields(docs.get('meta/moebel-soll').fields).items;
+const bedId = bed.body.saved?.[0]?.id;
+check('Bett über Namen und Raum: Katalogmaße, Raummitte', bed.status === 200 && stored[bedId]?.type === 'bett' && stored[bedId].w === 1860
+  && stored[bedId].x === 8047 && stored[bedId].y === 9185 && stored[bedId].floor === 'OG' && stored[bedId].rot === 180 && bed.body.saved[0].room === 'Schlafzimmer');
+check('Spiegel bekommt seine Montagehöhe', stored[bed.body.saved[1].id].z === 1100 && bed.body.saved[1].room === 'Ankleide');
+check('vorhandene Stücke bleiben', stored['7abc']?.type === 'sofa' && decodeFields(docs.get('meta/moebel-soll').fields).updatedVia === 'api:t1');
+const moved = await rpc(fullToken, { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'save_furniture', arguments: { items: [{ id: '7abc', x: 9000, rot: -90, name: 'Ecke' }] } } });
+const sofa = decodeFields(docs.get('meta/moebel-soll').fields).items['7abc'];
+check('MCP save_furniture ändert nur Genanntes (id mit Ziffer vorn)', !moved.body.result.isError && sofa.x === 9000 && sofa.y === 3000 && sofa.rot === 270 && sofa.name === 'Ecke' && sofa.w === 2200);
+check('unbekannter Typ: 400 mit Liste', await call('PUT', '/api/v1/furniture', fullToken, { items: [{ type: 'Thron', room: 'Küche' }] }).then((r) => r.status === 400 && r.body.error.includes('kleiderschrank')));
+check('Raum im falschen Geschoss: 400', (await call('PUT', '/api/v1/furniture', fullToken, { items: [{ type: 'bett', room: 'Küche', floor: 'OG' }] })).status === 400);
+check('ohne Lage: 400', (await call('PUT', '/api/v1/furniture', fullToken, { items: [{ type: 'bett', floor: 'OG' }] })).status === 400);
+check('unbekannte id: 404', (await call('PATCH', '/api/v1/furniture/gibtsnicht', fullToken, { x: 1 })).status === 404);
+check('Möbel ohne Modellrecht: 403', (await call('PUT', '/api/v1/furniture', readOnly, { items: [{ type: 'bett', room: 'Ankleide' }] })).status === 403);
+const onlyOg = await call('GET', '/api/v1/furniture?floor=OG', readOnly);
+check('Möbel eines Geschosses', onlyOg.body.items.length === 2 && onlyOg.body.items.every((i) => i.floor === 'OG') && onlyOg.body.rooms.length === 2);
+const removed = await rpc(fullToken, { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'delete_furniture', arguments: { ids: [bedId] } } });
+check('MCP delete_furniture', !removed.body.result.isError && !(bedId in decodeFields(docs.get('meta/moebel-soll').fields).items) && '7abc' in decodeFields(docs.get('meta/moebel-soll').fields).items);
+check('Löschen ohne Modellrecht: 403', (await call('DELETE', '/api/v1/furniture/7abc', readOnly)).status === 403);
 }
 
 // reine Helfer

@@ -5,6 +5,7 @@ import { VARIANT_LABEL, VARIANTS, type ReleaseInfo, type Variant } from '@/data/
 import { readRelease } from '@/data/modelStore';
 import { loadSettings, saveSettings } from '@/lib/settings';
 import { ModelExchange } from './ModelExchange';
+import { ModelDrafts } from './ModelDrafts';
 
 
 interface Row {
@@ -85,6 +86,7 @@ export function ModelSection({ signedIn }: { signedIn: boolean }) {
       </p>
 
       <ModelExchange signedIn={signedIn} />
+      {signedIn && <ModelDrafts />}
 
     </section>
   );
