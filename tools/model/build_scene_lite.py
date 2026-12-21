@@ -757,10 +757,11 @@ def build(m, variant: str, version: str, note: str) -> dict:
             return (inset, inset + size) if side == "left" else (s["width"] - inset - size, s["width"] - inset)
 
         out = []
+        nosing = o.get("nosing", 0)
         treads = []
         for i in range(s["steps"]):
             zt = s["z0"] + (i + 1) * s["rise"]
-            xa, ya, xb, yb = rect(i * s["run"], (i + 1) * s["run"], 0, s["width"])
+            xa, ya, xb, yb = rect(i * s["run"] - nosing, (i + 1) * s["run"], 0, s["width"])
             treads = solid_union(treads, box(xa, ya, zt - o["tread"], xb, yb, zt))
         out.append((s["name"], "stair", treads))
         r = o.get("rods")
@@ -770,12 +771,14 @@ def build(m, variant: str, version: str, note: str) -> dict:
             ceiling = (0 if floor == "KG" else m.Z_OG) - m.SLAB
             rods = []
             v0, v1 = v_span(r["side"], r["inset"], r["size"])
-            for i in range(s["steps"]):
-                um = (i + 0.5) * s["run"]
+            # Stange i steht, wo Brett i über Brett i-1 greift, und endet unter Brett i-1
+            for i in range(s["steps"] + 1):
+                um = i * s["run"] - nosing / 2
                 xa, ya, xb, yb = rect(um - r["size"] / 2, um + r["size"] / 2, v0, v1)
                 in_well = (upper is not None and xa >= upper[0] and xb <= upper[2]
                            and ya >= upper[1] and yb <= upper[3])
-                rods = solid_union(rods, box(xa, ya, bottom, xb, yb, r["top"] if in_well else min(r["top"], ceiling)))
+                zb = bottom if i == 0 else s["z0"] + i * s["rise"] - o["tread"]
+                rods = solid_union(rods, box(xa, ya, zb, xb, yb, r["top"] if in_well else min(r["top"], ceiling)))
             out.append((s["name"] + " Stangen", "rail", rods))
         h = o.get("handrail")
         if h:

@@ -174,9 +174,9 @@ Steht:
   Innenwände dort bis unters Dach. Referenz für alles in `testdata/ist-dachstuhl.json`
   (`glazed`, `extra.roofFrame`). Eine Wand mit `h` endet so hoch über dem Geschossboden
   (Lichtschacht, Wangen am Kellerabgang; Boden und Gitter davor sind `landings`).
-- **Offene Treppen** (0.97.0): eine Treppe mit `open: {tread, rods, handrail}` wird aus losen
-  Trittbrettern gebaut, mit einer Stange je Stufe (bis zur Decke, im Treppenauge bis `top`) und
-  schrägem Handlauf; `side` ist hinaufgehend gesehen. Referenz in `testdata/ist-treppe-offen.json`.
+- **Offene Treppen** (0.97.0): eine Treppe mit `open: {tread, nosing, rods, handrail}` wird aus losen
+  Trittbrettern gebaut, mit Hängestangen (von der Decke, im Treppenauge von `top`, durch ein Brett bis
+  unter das nächsttiefere) und schrägem Handlauf; `side` ist hinaufgehend gesehen. Referenz in `testdata/ist-treppe-offen.json`.
 - **Möbel im Plan** (0.70.1): Viewer → Plan → „Einrichten“. Katalog mit 37 Stücken
   (`src/modules/furniture/catalog.ts`, aus Teilen berechnet, nicht gestreckt), Ziehen mit
   Einrasten an den Raumkanten, eigene glTF-Modelle über R2. Die Möbel stehen **nicht in der

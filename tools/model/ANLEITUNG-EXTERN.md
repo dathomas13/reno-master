@@ -108,10 +108,12 @@ Fläche), `EG_TREPPE`, entsprechend für `KG`, `OG` und `GAR`.
       "direction": "-y", "tag": "B",     // Laufrichtung +x | -x | +y | -y ab (x0, y0)
       "open": {                          // optional: offene Treppe statt massiver Stufen
         "tread": 50,                     //   Stärke der Trittbretter
+        "nosing": 40,                    //   so weit greift ein Brett unter das nächsthöhere (optional, 0)
         "rods": { "side": "left", "size": 20, "inset": 40, "top": 3750 },
-                                         //   je Stufe eine Vierkantstange (size) in Trittmitte, inset von der
-                                         //   Kante; vom Boden bis z = top, unter einer Decke nur bis zu ihr
-        "handrail": { "side": "right", "h": 900, "b": 40, "t": 90, "gap": 50, "from": 3, "to": 13 } } }
+                                         //   Hängestangen (Vierkant size, inset von der Kante): je eine, wo zwei
+                                         //   Bretter übereinandergreifen, von der Decke (im Treppenauge von z = top)
+                                         //   durch das obere Brett bis unter das untere; die erste bis zum Boden
+        "handrail": { "side": "right", "h": 800, "b": 40, "t": 90, "gap": 50, "from": 1, "to": 13 } } }
                                          //   schräger Handlauf b×t, OK h über der Stufenvorderkante, gap von der
                                          //   Kante, von Stufe from bis to (ab 0 gezählt, optional)
                                          //   side: left | right, hinaufgehend gesehen

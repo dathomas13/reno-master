@@ -91,7 +91,12 @@ export type StairSide = 'left' | 'right';
 export interface SourceOpenStair {
   /** board thickness of each tread */
   tread: number;
-  /** one square rod per step, from the floor up to top (or the ceiling where there is one) */
+  /** how far each board reaches under the one above (default 0) - the rods pass through both there */
+  nosing?: number;
+  /**
+   * hanging rods, one at each overlap of two boards: from the ceiling (in the stairwell up to top)
+   * down through the upper board onto the lower one; the first one reaches the floor
+   */
   rods?: { side: StairSide; size: number; inset: number; top: number };
   /** sloped handrail, h above the nosing line, from step `from` to step `to` (0-based) */
   handrail?: { side: StairSide; h: number; b: number; t: number; gap: number; from?: number; to?: number };
@@ -399,6 +404,7 @@ export function parseSource(text: string): ParseResult {
   const openStair = (v: unknown, where: string): SourceOpenStair => {
     const o = isObj(v) ? v : (errors.push(`${where}: Objekt erwartet.`), {} as Obj);
     const out: SourceOpenStair = { tread: num(o.tread, `${where}.tread`) };
+    if (o.nosing !== undefined) out.nosing = num(o.nosing, `${where}.nosing`);
     if (o.rods !== undefined) {
       const r = isObj(o.rods) ? o.rods : (errors.push(`${where}.rods: Objekt erwartet.`), {} as Obj);
       out.rods = {

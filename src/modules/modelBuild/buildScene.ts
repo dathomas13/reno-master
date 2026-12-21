@@ -441,10 +441,11 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
     const vSpan = (side: 'left' | 'right', inset: number, size: number): [number, number] =>
       side === 'left' ? [inset, inset + size] : [s.width - inset - size, s.width - inset];
     const out: [string, PrimKind, Solid][] = [];
+    const nosing = o.nosing ?? 0;
     let treads: Solid = [];
     for (let i = 0; i < s.steps; i += 1) {
       const zt = s.z0 + (i + 1) * s.rise;
-      const [xa, ya, xb, yb] = rect(i * s.run, (i + 1) * s.run, 0, s.width);
+      const [xa, ya, xb, yb] = rect(i * s.run - nosing, (i + 1) * s.run, 0, s.width);
       treads = solidUnion(treads, box(xa, ya, zt - o.tread, xb, yb, zt));
     }
     out.push([s.name, 'stair', treads]);
@@ -455,11 +456,13 @@ export function buildScene(src: HouseSource, options: BuildOptions): BuiltScene 
       const ceiling = (floor === 'KG' ? 0 : zOG) - p.slab;
       let rods: Solid = [];
       const [v0, v1] = vSpan(r.side, r.inset, r.size);
-      for (let i = 0; i < s.steps; i += 1) {
-        const um = (i + 0.5) * s.run;
+      // rod i stands where board i overlaps board i - 1 and ends under board i - 1
+      for (let i = 0; i <= s.steps; i += 1) {
+        const um = i * s.run - nosing / 2;
         const [xa, ya, xb, yb] = rect(um - r.size / 2, um + r.size / 2, v0, v1);
         const inWell = upper !== undefined && xa >= upper[0] && xb <= upper[2] && ya >= upper[1] && yb <= upper[3];
-        rods = solidUnion(rods, box(xa, ya, bottom, xb, yb, inWell ? r.top : Math.min(r.top, ceiling)));
+        const zb = i === 0 ? bottom : s.z0 + i * s.rise - o.tread;
+        rods = solidUnion(rods, box(xa, ya, zb, xb, yb, inWell ? r.top : Math.min(r.top, ceiling)));
       }
       out.push([`${s.name} Stangen`, 'rail', rods]);
     }
